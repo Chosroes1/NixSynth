@@ -188,7 +188,7 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 
 | 工程 | 入口 | 内容 |
 | --- | --- | --- |
-| [欢迎来到月面旅行团](manual/moon-tour.md) | `experiments/nixscore/examples/moon-tour/project.nix` | 九轨合奏，随附八小节，无需外部 MIDI |
+| [欢迎来到月面旅行团](manual/moon-tour.md) | `experiments/nixscore/examples/moon-tour/project.nix` | [八小节 Nix 乐谱](../experiments/nixscore/examples/moon-tour/score.nix)，九轨合奏与变奏 |
 | Sketch | `experiments/nixscore/examples/sketch.nix` | 重复、移调、局部编辑与力度规则 |
 | Brook | `experiments/nixscore/examples/tutorial/mix.nix` | 三轨编排与延迟返回 |
 | Estuary | `experiments/nixscore/examples/estuary/production.nix` | 八轨混音与增量渲染 |

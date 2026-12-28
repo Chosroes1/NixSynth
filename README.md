@@ -23,7 +23,7 @@ NixSynth 是一个运行在 Linux 上的声明式合成器和终端乐谱编辑�
 | 打开终端编辑器 | `python -B experiments/terminal/studio.py --project 工程路径` |
 | 导出音频 | `python -B experiments/nixscore/workbench.py 工程路径 render 新文件.wav` |
 
-直接打开随附的《欢迎来到月面旅行团》工程，无需外部 MIDI。
+随附的《欢迎来到月面旅行团》用 [Nix 乐谱](experiments/nixscore/examples/moon-tour/score.nix)定义九轨合奏、重复乐句和两种结尾。可直接打开工程，无需外部 MIDI。
 
 ```sh
 python -B experiments/terminal/studio.py --project experiments/nixscore/examples/moon-tour/project.nix

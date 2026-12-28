@@ -1,7 +1,7 @@
 # Unofficial Touhou Project fan arrangement. See README.md for music credits.
 { lib }:
 let
-  clip = builtins.fromJSON (builtins.readFile ./notes.json);
+  clip = import ./score.nix { inherit lib; };
   voice = import ./voice.nix;
   part = source:
     let

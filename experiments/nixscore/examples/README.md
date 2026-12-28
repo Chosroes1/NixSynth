@@ -2,7 +2,7 @@
 
 ## 首选演示
 
-[《欢迎来到月面旅行团》](../../../docs/manual/moon-tour.md)附带第 29–36 小节的可编辑谱面（从 0 编号）。原曲《月面ツアーへようこそ》由 ZUN 创作，MIDI 制作者为 [KR. Palto47](https://www.youtube.com/watch?v=O_ue5kcYJtE)。本演示是东方 Project 非官方二次创作。可直接打开[工程](moon-tour/project.nix)。[曲目说明](moon-tour/README.md)列出谱面来源及使用条件。
+[《欢迎来到月面旅行团》](../../../docs/manual/moon-tour.md)附带第 29–36 小节的[结构化 Nix 乐谱](moon-tour/score.nix)（从 0 编号）。原曲《月面ツアーへようこそ》由 ZUN 创作，MIDI 制作者为 [KR. Palto47](https://www.youtube.com/watch?v=O_ue5kcYJtE)。本演示是东方 Project 非官方二次创作。可直接打开[工程](moon-tour/project.nix)。[曲目说明](moon-tour/README.md)列出谱面来源及使用条件。
 
 ## 原创教学与测试曲
 

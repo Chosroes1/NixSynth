@@ -1,5 +1,6 @@
 """The bundled excerpt runs without the source MIDI. Import tests use synthetic data."""
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -39,7 +40,11 @@ def fixture():
 
 class MoonTourTests(unittest.TestCase):
     def test_public_excerpt_includes_the_sustained_tonic(self):
-        project = Project(demo.TEMPLATES / "project.nix")
+        # A clean copy must work with just the published Nix sources.
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("project.nix", "score.nix", "events.nix", "voice.nix"):
+                shutil.copyfile(demo.TEMPLATES / name, Path(folder) / name)
+            project = Project(Path(folder) / "project.nix")
         self.assertTrue(project.id.startswith(f"moon-tour-{demo.START}-{demo.LENGTH}-"))
         self.assertEqual((project.bpm, beat(project.original["length"])), (158, 32))
         events = project.original["events"]
@@ -47,6 +52,14 @@ class MoonTourTests(unittest.TestCase):
         lead = [e["effective"] for e in events if e["effective"]["track"] == "lead"]
         ending = [(n["pitch"] % 12, beat(n["duration"])) for n in lead if beat(n["at"]) >= 28]
         self.assertEqual(ending, [(6, 3.5), (6, 3.5)])
+        # Preserve the old MIDI-derived identities and the two intervening CCs.
+        clav = {e["ref"]["event"]: e["effective"] for e in events
+                if e["effective"]["track"] == "clav"}
+        self.assertEqual((clav["m809"]["offOrder"], clav["m809"]["expression"]), (813, 127))
+        self.assertEqual((clav["m815"]["offOrder"], clav["m815"]["expression"]), (817, 88))
+        piano = next(e["effective"] for e in events if e["ref"]["pattern"] == "track-1"
+                     and e["ref"]["event"] == "m517")
+        self.assertEqual(beat(piano["at"]) + beat(piano["duration"]), 4.5)
 
     def test_reject_unrelated_source_and_unsafe_cuts(self):
         midi = fixture()
@@ -68,6 +81,8 @@ class MoonTourTests(unittest.TestCase):
             original = path.read_bytes()
             report = demo.build(path, full=True)
             self.assertEqual(path.read_bytes(), original)
+            self.assertTrue((Path(report["directory"]) / "score.nix").is_file())
+            self.assertFalse((Path(report["directory"]) / "notes.json").exists())
             self.assertEqual(report["excerptNotes"], 3)
             self.assertEqual(report["bpm"], 120)
             self.assertEqual(report["tracks"], ["lead", "drums"])
