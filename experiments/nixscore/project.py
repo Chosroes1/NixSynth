@@ -1,0 +1,255 @@
+"""One experimental adapter shared by the terminal and the JSON command line."""
+from pathlib import Path
+import json
+import re
+
+from lab import address, beat, evaluate, unique_fields
+from pluck import plan, RATE
+from mixgraph import MixGraph
+from rules import apply_rules, columns, matches, valid_spec
+
+FORMAT = "nixscore-review-1"
+RULE_FORMAT = "nixscore-rules-1"
+FAMILY_FORMAT = "nixscore-rules-2"
+ORDER_FORMAT = "nixscore-rules-3"
+
+
+def session_format(changes):
+    if any({"order", "bypass"} & c.get("transform", {}).keys() for c in changes):
+        return ORDER_FORMAT
+    if any("family" in c.get("transform", {}) for c in changes):
+        return FAMILY_FORMAT
+    return RULE_FORMAT if any("transform" in c for c in changes) else FORMAT
+
+
+def select(events, target):
+    for event in events:
+        if address(event["ref"]) == target:
+            return event
+    raise ValueError(f"Unknown address: {target}")
+
+
+def binding(event, edit, mode="follow"):
+    ref = event["ref"]
+    basis = {"ref": ref, "inherited": event["inherited"]}
+    return dict(edit={**edit, "ref": ref}, basis=basis, mode=mode)
+
+
+def amend_binding(old, event, edit, mode=None):
+    """Preserve the group's selection evidence while tweaking an exception."""
+    mode = mode or old.get("mode", "follow")
+    if "transform" in old and mode == old["mode"]:
+        return dict(old, edit=edit)
+    return {**old, **binding(event, edit, mode)}
+
+
+def update(changes, event, edit, mode=None):
+    """Replace this target only. Dropping the last field restores inheritance."""
+    ref = event["ref"]
+    for i, old in enumerate(changes):
+        if old["edit"]["ref"] == ref:
+            if edit.keys() == {"ref"} and "transform" not in old:
+                return changes[:i] + changes[i+1:]
+            item = amend_binding(old, event, edit, mode)
+            return changes[:i] + [item] + changes[i+1:]
+    if edit.keys() == {"ref"}:
+        return changes
+    return changes + [binding(event, edit, mode or "follow")]
+
+
+def repair(changes, index, event=None, mode=None):
+    """Return a new layer. Never replace an edit already on a destination."""
+    if not 0 <= index < len(changes):
+        raise ValueError("No such change")
+    old = changes[index]
+    if event is None:
+        return changes[:index] + changes[index+1:]
+    if any(c["edit"]["ref"] == event["ref"] for j, c in enumerate(changes) if j != index):
+        raise ValueError("Destination already has an edit")
+    new = {**old, **binding(event, old["edit"], mode or old["mode"])}
+    return changes[:index] + [new] + changes[index+1:]
+
+
+def require_clean(study):
+    if study["after"]["issues"]:
+        raise ValueError(study["after"]["issues"])
+
+
+def validate_layer(changes):
+    if not isinstance(changes, list):
+        raise ValueError("Expected a list of changes")
+    seen = set()
+    specs = {}
+    for i, change in enumerate(changes, 1):
+        try:
+            if set(change) - {"transform"} != {"basis", "edit", "mode"} or change["mode"] not in ("follow", "exact"):
+                raise ValueError
+            if "transform" in change:
+                spec = change["transform"]
+                if not valid_spec(spec) or specs.setdefault(spec["name"], spec) != spec:
+                    raise ValueError
+            ref = change["edit"]["ref"]
+            if set(ref) != {"path", "event", "pattern"} or not isinstance(ref["path"], list):
+                raise ValueError
+            if not all(isinstance(k, str) and k for k in [*ref["path"], ref["pattern"], ref["event"]]):
+                raise ValueError
+            basis = change["basis"]
+            if basis["ref"] != ref or not isinstance(basis["inherited"], dict):
+                raise ValueError
+            old = basis["inherited"]
+            if not {"pitch", "at", "duration", "track", "velocity"} <= old.keys():
+                raise ValueError
+            scope = change.get("transform", {}).get("family")
+            if scope and not matches(scope, basis):
+                raise ValueError
+            if (type(old["pitch"]) not in (int, float) or not 0 <= old["pitch"] <= 127
+                    or type(old["velocity"]) not in (int, float) or not 0 <= old["velocity"] <= 1
+                    or beat(old["at"]) < 0 or beat(old["duration"]) <= 0):
+                raise ValueError
+            if not isinstance(change["edit"].get("set", {}), dict):
+                raise ValueError
+            if address(ref) in seen:
+                raise ValueError
+            seen.add(address(ref))
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            raise ValueError(f"Invalid or duplicate change #{i}") from None
+
+
+class Project:
+    """Freeze the Nix source until an explicit reload. Layers carry no executable paths."""
+
+    def __init__(self, path):
+        self.path = Path(path).resolve(strict=True)
+        raw = evaluate("open.nix", dict(path=str(self.path), rate=RATE))
+        self.title, self.bpm, self.id = raw["title"], raw["bpm"], raw["id"]
+        if not all(isinstance(v, str) and v and v.isprintable() for v in [self.title, self.id]):
+            raise ValueError("Expected printable project id and title")
+        if type(self.bpm) is not int or self.bpm <= 0:
+            raise ValueError("Expected positive integer BPM")
+        self.tools = raw["tools"]
+        self.sources = {}
+        self.score = raw["score"]
+        self.snapshot = raw["snapshot"]
+        self._manual_values = {}
+        self.velocity_rules = columns(raw["velocityRules"], self.score["events"])
+        self.tracks = []
+        seen = set()
+        for e in self.score["events"]:
+            key = address(e["ref"])
+            if key in seen:
+                raise ValueError(f"Duplicate address: {key}")
+            seen.add(key)
+            pos = e.pop("source", None)
+            if isinstance(pos, dict) and isinstance(pos.get("file"), str):
+                file = Path(pos["file"]).resolve()
+                if (file.is_relative_to(self.path.parent) and file.suffix == ".nix"
+                        and file.is_file() and type(pos.get("line")) is int and pos["line"] > 0):
+                    self.sources[key] = dict(file=str(file), line=pos["line"])
+            note = e["value"]
+            if note.get("kind") != "note":
+                raise ValueError(f"Expected note at {key}")
+            track = note["track"]
+            if not isinstance(track, str) or not track.isprintable() or not track.strip():
+                raise ValueError(f"Invalid track at {key}")
+            if "occurrence" in note and not (isinstance(note["occurrence"], str) and note["occurrence"]):
+                raise ValueError(f"Invalid occurrence at {key}")
+            if "identity" in note and (not isinstance(note["identity"], dict)
+                                       or note["identity"].get("rule") not in ("named","ordinal","slot","beat")):
+                raise ValueError(f"Unknown identity rule at {key}")
+            if track not in self.tracks:
+                self.tracks.append(track)
+        self.mix = MixGraph(raw["mix"], self.tracks, self.bpm) if "mix" in raw else None
+        self.original = self.resolve([])["after"]
+
+    @property
+    def stem(self):
+        return re.sub(r"[^A-Za-z0-9_-]", "-", self.title)[:48] or "study"
+
+    def read(self, path):
+        if path is None:
+            return []
+        data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+        if not isinstance(data, dict) or data.get("format") not in (FORMAT, RULE_FORMAT, FAMILY_FORMAT, ORDER_FORMAT):
+            raise ValueError("Expected a review session with selection evidence")
+        if data.get("project") != self.id:
+            raise ValueError("Session belongs to another project")
+        validate_layer(data.get("changes"))
+        if data["format"] != session_format(data["changes"]):
+            raise ValueError("Rule data and session format disagree")
+        return data["changes"]
+
+    def save(self, path, changes):
+        validate_layer(changes)
+        data = dict(format=session_format(changes), project=self.id, changes=changes)
+        encoded = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False)
+        with Path(path).open("x", encoding="utf-8") as target:
+            target.write(encoded + "\n")
+
+    def rule_columns(self, changes, result):
+        """Evaluate only new manual inputs, in one Nix call per edit."""
+        specs = {}
+        for item in changes:
+            spec = item.get("transform", {})
+            if spec.get("order") == "manual-first" and not spec.get("bypass"):
+                specs[spec["name"]] = spec
+        if not specs:
+            return self.velocity_rules
+        requests = {}
+        owners = {address(c["edit"]["ref"]): c.get("transform", {}).get("name") for c in changes}
+        for i, event in enumerate(result["after"]["events"]):
+            velocity = (event["edit"] or {}).get("set", {}).get("velocity")
+            if velocity is None:
+                continue
+            key = address(event["ref"])
+            for name, spec in specs.items():
+                if self.velocity_rules.get(name, {}).get("version") != spec["version"]:
+                    continue
+                if owners[key] == name or ("family" in spec and matches(spec["family"], event)):
+                    requests[name, i, velocity] = key
+        missing = [k for k in requests if k not in self._manual_values]
+        if missing:
+            inputs = [dict(name=name, index=i, velocity=v) for name, i, v in missing]
+            values = evaluate("open.nix", dict(path=str(self.path), rate=RATE, snapshot=self.snapshot, inputs=inputs),
+                              roots=[self.path.parent])
+            self._manual_values.update(zip(missing, values, strict=True))
+        rules = self.velocity_rules.copy()
+        for request, key in requests.items():
+            name = request[0]
+            if rules[name] is self.velocity_rules[name]:
+                rules[name] = dict(rules[name], values=rules[name]["values"].copy())
+            rules[name]["values"][key] = self._manual_values[request]
+        return rules
+
+    def resolve(self, changes):
+        validate_layer(changes)
+        if not changes and hasattr(self, "original"):
+            return dict(title=self.title, bpm=self.bpm, tracks=self.tracks, changes=[],
+                        before=self.original, after=self.original, checks=[])
+        result = evaluate("apply.nix", dict(score=self.score, changes=changes))
+        after = result["after"]
+        # A rejected change stays in the layer, never in the auditioned notes.
+        # Validate the underlying sound even if a target is awaiting review.
+        try:
+            plan({**after, "issues": []}, self.bpm)
+        except ValueError:
+            if not changes:
+                raise
+            # A valid relative edit can become unplayable after the source
+            # changes (e.g. transpose +1 inherited 126, now inherits 127).
+            # Keep the new base visible so the old edit can be repaired.
+            evidence = {address(c["edit"]["ref"]): c["basis"]["inherited"] for c in changes}
+            for e in after["events"]:
+                if e["edit"] and evidence[address(e["ref"])] != e["inherited"]:
+                    try:
+                        plan(dict(after, issues=[], events=[e]), self.bpm)
+                    except ValueError as exc:
+                        after["issues"].append(dict(ref=e["ref"], code="unplayable-edit", detail=str(exc)))
+                        e.update(edit=None, effective=e["inherited"], muted=False)
+            plan({**after, "issues": []}, self.bpm)
+        errors = {address(issue["ref"]): issue["code"] for issue in after["issues"]}
+        for check in result["checks"]:
+            check["code"] = errors.get(address(check["ref"]))
+        if any("transform" in c for c in changes):
+            apply_rules(self.rule_columns(changes, result), changes, result)
+        return dict(title=self.title, bpm=self.bpm, tracks=self.tracks, changes=changes,
+                    before=getattr(self, "original", after), **result)

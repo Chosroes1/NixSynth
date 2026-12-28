@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>NixSynth · Lanterns</title>
+<style>
+:root{color-scheme:dark;--ink:#f5f3e9;--soft:#abbdbb;--aqua:#78d8c0;--gold:#ffba76;--edge:#344343}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#101617;font:16px/1.55 system-ui,sans-serif}
+main{margin:auto;width:min(94%,1050px);padding:clamp(22px,6vh,68px) 0}
+header,footer,.bar,.row,.labels{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header,footer,.mono,.labels,output,small{font:14px/1.6 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+header{letter-spacing:.14em;color:var(--aqua);border-bottom:1px solid var(--edge);padding-bottom:12px}
+h1{font:500 clamp(46px,7vw,82px)/1.1 Georgia,serif;margin:24px 0 10px;letter-spacing:-.04em}
+h2{font-size:17px;font-weight:550;margin:0}
+p{margin:8px 0}
+.dim,small,footer,.labels{color:var(--soft)}
+strong{color:var(--gold);font-weight:600}
+button{color:inherit;font:inherit;border:1px solid var(--edge);cursor:pointer;background:#182122;min-height:42px;padding:7px 16px;border-radius:7px}
+button:focus-visible,input:focus-visible{outline:2px solid white;outline-offset:3px}
+button:hover{border-color:var(--soft)}
+button[aria-pressed=true]{background:#253e3a;color:var(--aqua);border-color:var(--aqua)}
+#play{min-width:105px;background:var(--ink);color:#101617;font-weight:650}
+#mode1[aria-pressed=true]{color:var(--gold);background:#41301e;border-color:var(--gold)}
+.bar{margin:24px 0 16px}
+.group{display:flex;gap:6px;flex-wrap:wrap}
+#plot{position:relative;background:#141d1e;border-block:1px solid var(--edge);padding:10px 0}
+svg{display:block;width:100%;height:clamp(135px,22vw,245px);touch-action:pan-y;cursor:crosshair}
+.labels{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin:5px 0}
+input{flex:1;accent-color:var(--gold);min-width:60px;cursor:pointer}
+#time{min-width:60px;text-align:right}
+.trace{background:#182122;border:1px solid var(--edge);border-radius:10px;padding:18px 20px;margin:18px 0}
+#address{color:var(--gold);overflow-wrap:anywhere}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.metrics div{border-top:1px solid var(--edge);padding:12px 0 0}
+.metrics b{display:block;font:24px/1.5 ui-monospace,monospace}
+footer{margin-top:26px}
+@media(max-width:640px){body{font-size:14px}.metrics b{font-size:17px}.metrics small,footer,.labels{font-size:12px}button{padding:6px 10px}.trace{padding:14px}.bar{gap:8px}.bar .group{order:3;width:100%}.group button{flex:1}.row{gap:6px}}
+</style>
+<main>
+<header><span>◆ NIXSYNTH / 01</span><span id="tempo"></span></header>
+<h1>Lanterns</h1>
+<p class="dim">听第三遍开头的拨弦。<strong>橙色</strong>是局部修改，浅色描边标出同源音符。</p>
+<div class="bar">
+  <button id="play">▶ 播放</button>
+  <div class="group" aria-label="试听版本">
+    <button id="mode0">A　原型</button><button id="mode1">B　修改</button><button id="mode2">Δ　差分</button>
+  </div>
+  <button id="loop" aria-pressed="true">局部循环</button>
+</div>
+<div class="labels"><span>01</span><span>02</span><strong>03 · PICK</strong><span>04</span></div>
+<div id="plot"><svg viewBox="0 0 960 228" preserveAspectRatio="none" role="img" aria-label="乐谱和播放位置"></svg></div>
+<div class="row"><input type="range" min="0" step="0.001" value="0" aria-label="播放位置"><output id="time"></output></div>
+<div class="trace">
+  <div class="row"><h2>局部修改</h2><span class="mono" id="address"></span></div>
+  <div class="metrics">
+    <div><small>拨弦位置 A → B</small><b id="picks"></b></div>
+    <div><small>音高 · 拍位</small><b id="note"></b></div>
+    <div><small>波形差异 / 秒</small><b id="window"></b></div>
+  </div>
+</div>
+<p class="dim" id="hint" role="status">点击播放后用 1 / 2 / 3 切换版本。关闭局部循环可从头听全曲。</p>
+<footer><span id="format"></span><span><span id="reuse"></span> · 同一增益 · B − A</span></footer>
+</main>
+<script>
+"use strict";
+const data = /*__DATA__*/null;
+const $ = id => document.getElementById(id);
+if (!data) {
+  $("hint").textContent = "请用 listen.py 生成包含音频的试听页。";
+} else {
+const {study, stats, sounds} = data;
+const q = v => v.num / v.den;
+const events = study.after.events;
+const edit = events.find(e => e.edit);
+/*__PLOT__*/const line=rect(0,0,2,228,"#f6f5e9");
+let ctx, buffers, gains, animation, sources=[], start=0, offset=from, mode=1, loop=true, busy=false;
+function position(){
+  if(!sources.length) return offset;
+  const t = offset + ctx.currentTime-start;
+  return loop ? from+((t-from)%(to-from)) : Math.min(duration,t);
+}
+function draw(){
+  const t=position();
+  line.setAttribute("x",Math.min(958,t/seconds*scale));
+  slider.value=t;
+  $("time").textContent=t.toFixed(2)+" s";
+  if(!loop && t>=duration && sources.length){stop();offset=0;draw();return;}
+  if(sources.length)animation=requestAnimationFrame(draw);
+}
+function select(i){
+  mode=i;
+  for(let k=0;k<3;k++){
+    $("mode"+k).setAttribute("aria-pressed",k===mode);
+    if(gains) gains[k].gain.setTargetAtTime(k===mode?1:0,ctx.currentTime,0.005);
+  }
+}
+function stop(){
+  cancelAnimationFrame(animation);
+  offset=position();
+  for (const src of sources) {src.stop();src.disconnect();}
+  sources=[];
+  $("play").textContent="▶ 播放";
+}
+function play(){
+  if(offset>=duration)offset=0;
+  start=ctx.currentTime;
+  sources=buffers.map((buffer,i)=>{
+    const src=ctx.createBufferSource();
+    src.buffer=buffer;src.loop=loop;src.loopStart=from;src.loopEnd=to;
+    src.connect(gains[i]);src.start(start,offset);
+    return src;
+  });
+  $("play").textContent="Ⅱ 暂停";
+  animation=requestAnimationFrame(draw);
+}
+async function toggle(){
+  if(busy)return;
+  if(sources.length){stop();return;}
+  busy=true;
+  try{
+    ctx ??= new AudioContext();
+    await ctx.resume();
+    if(!buffers){
+      buffers=await Promise.all(sounds.map(s=>ctx.decodeAudioData(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer)));
+      gains=buffers.map((_,i)=>{
+        const g=ctx.createGain();g.gain.value=i===mode?1:0;g.connect(ctx.destination);return g;
+      });
+    }
+    play();
+  }catch(e){$("hint").textContent="无法播放。可直接打开同目录 WAV 文件。"+e.message;}
+  finally{busy=false;}
+}
+function seek(t,local){
+  const active=sources.length>0;
+  if(active)stop();
+  loop=local;offset=t;
+  region.style.visibility=loop?"visible":"hidden";
+  $("loop").setAttribute("aria-pressed",loop);
+  if(active)play();else draw();
+}
+$("play").onclick=toggle;
+$("loop").onclick=()=>seek(loop?0:from,!loop);
+for(let i=0;i<3;i++)$("mode"+i).onclick=()=>select(i);
+slider.oninput=()=>seek(Number(slider.value),false);
+svg.onclick=e=>seek((e.clientX-svg.getBoundingClientRect().left)/svg.clientWidth*beats*seconds,false);
+document.onkeydown=e=>{
+  if(e.altKey||e.metaKey||e.ctrlKey||e.repeat)return;
+  if(e.code==="Space" && e.target.tagName!=="BUTTON"){e.preventDefault();toggle();}
+  if(["1","2","3"].includes(e.key))select(Number(e.key)-1);
+};
+select(mode);draw();
+}
+</script>
+</html>

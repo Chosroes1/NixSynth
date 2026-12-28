@@ -1,0 +1,14 @@
+# Local working agreements and handoffs
+AGENTS.md
+/docs/history/
+/.agents/
+/.codex/
+/.aws/
+
+# Local reference material, third-party tools and generated output
+/assets/
+/tools/
+/out/
+__pycache__/
+*.py[cod]
+.venv/

@@ -1,0 +1,20 @@
+# NixSynth 示例与曲目署名
+
+## 首选演示
+
+[《欢迎来到月面旅行团》](../../../docs/manual/moon-tour.md)附带第 29–36 小节的可编辑谱面（从 0 编号）。原曲《月面ツアーへようこそ》由 ZUN 创作，MIDI 制作者为 [KR. Palto47](https://www.youtube.com/watch?v=O_ue5kcYJtE)。本演示是东方 Project 非官方二次创作。可直接打开[工程](moon-tour/project.nix)。[曲目说明](moon-tour/README.md)列出谱面来源及使用条件。
+
+## 原创教学与测试曲
+
+以下原创示例曲的乐谱由 **ChatGPT（Codex）** 为 NixSynth 编写。可直接用仓库中的 Nix 文件运行，无需另备 MIDI。
+
+| 曲目 | 工程与用途 |
+| --- | --- |
+| Brook | [独奏](tutorial/solo.nix)、[三轨](tutorial/arrangement.nix)、[混音](tutorial/mix.nix)，配合写谱与音色教程 |
+| Sketch | [三遍乐句](sketch.nix)，练习局部编辑。[Glass](glass.nix)、[Prism](prism.nix)、[Porcelain](porcelain.nix) 用同一份谱展示不同乐器和效果 |
+| Estuary | [八轨编排](estuary/song.nix)、[Enamel 版本](estuary/production.nix)，用于多轨试听、演奏规则和缓存验证 |
+| Lanterns | [双声部练习](piece.nix)，用于早期编辑与拨弦实验 |
+| Bent Triangle | [单周期波形](cycle.nix)，用于自定义振荡器 |
+| Five to Seven | [脉冲乐句](revision/phrase.nix)，用于检查重新生成后的事件身份 |
+
+[返回首页](../../../README.md) · [用户手册](../../../docs/manual.md)

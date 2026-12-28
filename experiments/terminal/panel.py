@@ -1,0 +1,341 @@
+"""An in-memory Nix draft and a modal, reversible audition."""
+import copy
+import json
+from pathlib import Path
+import subprocess
+
+from lab import address, display
+from rules import velocity_path
+from scratch import preview, preview_policy, preview_refresh, preview_rule
+from transport import audition_window
+
+
+def brief(value):
+    if isinstance(value, list) and value and all(type(x) in (int, float) and -1 <= x <= 1 for x in value):
+        # Keep endpoints and show both curves on narrow terminals.
+        points = [value[round(i*(len(value)-1)/12)] for i in range(13)]
+        return "".join("▁▂▃▄▅▆▇█"[round((x+1)*3.5)] for x in points)
+    return display(value)
+
+
+def describe(delta):
+    return ", ".join(f"{field} {brief(a)} → {brief(b)}" for field,(a,b) in delta.items())
+
+
+def path_values(path):
+    return " → ".join(f"{row['value']:.4g}" for row in path)
+
+
+def path_label(row):
+    if row["step"] == "rule":
+        return row["name"]
+    if row["step"] == "bypass":
+        return "bypass " + row["name"]
+    return row["step"]
+
+
+def labeled_values(path):
+    return " → ".join(f"{path_label(row)} {row['value']:.4g}" for row in path)
+
+
+def member_lines(groups):
+    def number(value):
+        return "–" if value is None else f"{value:.4g}"
+
+    lines = []
+    for name, group in groups.items():
+        scope = group["family"]
+        lines.append(f"{name} · {scope['track']} / {scope['pattern']} / {scope['event']}")
+        if group["pending"]:
+            lines.append(f":refresh {name} · :freeze {name}")
+        lines.append("old → inherited → rule → current [→ proposed]")
+        for row in group["members"]:
+            values = [row[k] for k in ("old", "inherited", "computed", "effective")]
+            if "proposed" in row:
+                values.append(row["proposed"])
+            lines.append(f"{row['state']} · {row['target']} · {row['mode']}")
+            detail = " → ".join(map(number, values))
+            lines.append(f"  {detail}" + (f" · {row['code']}" if row["code"] else ""))
+    return lines or ["No dynamic rules · :rule NAME family"]
+
+
+def cache_lines(report):
+    if report is None:
+        return ["No completed render yet · Space to play"]
+    size = (report["sampleBytes"] + report["mixBytes"]) / 2**20
+    source = "SDL3" if report.get("backend") == "sdl" else "WAV"
+    lines = [f"{source} {report['readyMs']:.1f} ms · PCM {size:.1f} MiB",
+             f"Gain {report['gain']:.4f} · mix " + ("reused" if report["mixReused"] else "rendered")]
+    if "mix" in report:
+        route = report["mix"]
+        count = sum(b-a for a,b in route["intervals"])
+        lines.append(f'Bus · {count}/{route["frames"]} frames · tail {route["tailFrames"]}')
+    if "driver" in report:
+        state = "opened" if report["opened"] else "reused"
+        lines.append(f"{report['driver']} · {state} · {report['submittedFrames']} frames")
+    if report.get("window"):
+        start, end = report["window"]
+        lines.append(f"Clip [{start}, {end}) · {end-start} frames")
+    for version in ("current", "partner"):
+        if not report[version]:
+            continue
+        tracks = report[version]["tracks"]
+        hits = sum(t["action"] == "reused" for t in tracks.values())
+        lines.append(f"{version} · {hits}/{len(tracks)} tracks reused")
+        for name, row in tracks.items():
+            detail = "reused"
+            if row["action"] == "rendered":
+                a,b = row["window"]
+                detail = (f"{row['synthesized']}/{row['voices']} voices · "
+                          f"{', '.join(row['reasons'])} · [{a}, {b})")
+            lines.append(f"  {name} · {detail}")
+    return lines
+
+
+class Panel:
+    def __init__(self):
+        self.mode = None
+        self.text = ""
+        self.cursor = 0
+        self.output = []
+        self.offset = self.scroll_limit = 0
+        self.candidate = self.listening = None
+
+    def show(self, mode, lines):
+        self.mode, self.output, self.offset = mode, lines, 0
+        self.scroll_limit = 0
+
+    def insert(self, text):
+        if len(self.text) + len(text) > 16384:
+            raise ValueError("Draft exceeds 16K characters")
+        self.text = self.text[:self.cursor] + text + self.text[self.cursor:]
+        self.cursor += len(text)
+        self.output, self.offset = [], 0
+
+    def run(self, study, tool=None, rule=None, mode=None, family=None, refresh=False, policy=None):
+        targets = study.marks or {address(study.current["ref"])}
+        if policy:
+            report, revised = preview_policy(study.project, study.result, study.layer, rule, policy)
+        elif refresh:
+            report, revised = preview_refresh(study.project, study.result, study.layer, rule)
+        elif rule is not None:
+            report, revised = preview_rule(study.project, study.result, study.layer, targets, rule, mode,
+                                           family=family)
+        else:
+            report, revised = preview(study.project, study.result, study.layer, targets,
+                                      expression=self.text if tool is None else None, tool=tool)
+        if revised is None:
+            lines = ["No changes"]
+            if "value" in report:
+                text = json.dumps(report["value"], ensure_ascii=False, indent=2)
+                lines = text[:65536].splitlines()
+                if len(text) > 65536:
+                    lines.append("Output truncated · use workbench.py scratch for full JSON")
+            self.show("NIX", lines)
+            return
+        # Keep the live layer, undo stack and transport position intact until commit.
+        candidate = copy.copy(study)
+        candidate.load(revised)
+        candidate.index = next(i for i,e in enumerate(candidate.events) if e["ref"] == study.current["ref"])
+        self.candidate = candidate
+        self.revised = revised
+        changed = {row["target"] for row in report["diff"]}
+        if policy:
+            changed = {row["target"] for row in report["diff"]
+                       if row["changes"]["velocity"][0] != row["changes"]["velocity"][1]} or changed
+        affected = (e for song in (study, candidate) for e in song.events
+                    if address(e["ref"]) in changed)
+        self.start, self.window = audition_window(affected, study.bpm, study.length)
+        study.player.pause()
+        self.position = study.player.at
+        self.preview_label = policy or ("new members" if refresh else "family" if family else "selected")
+        lines = []
+        for row in report["diff"]:
+            detail = describe(row["changes"])
+            if policy:
+                detail = "  ".join(label + " " + labeled_values(row[k]) for label, k in
+                                  (("A", "before"), ("B", "after")))
+            elif rule is not None:
+                info = row["transform"]
+                detail = (f"{rule} v{info['version']} · {row['mode']} · {info['state']} · "
+                          f"computed {info['velocity']:.4g} · {detail}")
+            lines.append(row["target"] + "  " + detail)
+        self.show("PREVIEW", lines)
+
+    def stop_audition(self, study):
+        study.player.pause()
+        study.player.at = self.position
+        self.listening = None
+
+    def finish(self, study, commit):
+        self.stop_audition(study)
+        if commit:
+            before = study.snapshot()
+            study.load(self.revised)
+            study.index = self.candidate.index
+            study.reveal()
+            study.undo.append(before)
+            study.redo.clear()
+            study.message = f"Applied {len(self.output)} changes · u undo"
+        else:
+            study.message = "Cancelled"
+        self.mode = self.candidate = self.revised = None
+        self.output = []
+
+    def audition(self, study, key=None):
+        if key == " " and study.player.active:
+            study.player.pause()
+            return
+        if study.draft is not None:
+            before, after = study.edit_base, study
+            self.start, self.window = audition_window(
+                [before.current, after.current], study.bpm, study.length)
+        else:
+            before, after = study, self.candidate
+        if key is not None:
+            self.listening = "A" if key == "a" else "B"
+        current, partner = (after, before) if self.listening == "B" else (before, after)
+        study.player.play(current, partner, window=self.window)
+
+    def handle(self, study, key):
+        if key in ("pgup", "pgdn"):
+            self.offset = max(0, min(self.scroll_limit, self.offset + (1 if key == "pgdn" else -1)))
+        elif self.mode == "PREVIEW":
+            if key in ("esc", "\r", "\n"):
+                self.finish(study, key != "esc")
+            elif key in (" ", "a", "b"):
+                self.audition(study, key)
+        elif key == "esc":
+            self.mode = None
+        elif self.mode == "NIX":
+            if key == "\x07":
+                try:
+                    self.run(study)
+                except (ValueError, OSError, OverflowError, subprocess.CalledProcessError) as exc:
+                    lines = str(exc).splitlines()
+                    self.show("NIX", [lines[-1].strip(), *lines[:-1]] if lines else ["Nix error"])
+            elif key == "\x0c":
+                self.text, self.cursor, self.output = "", 0, []
+            elif key in ("left", "right"):
+                self.cursor = max(0, min(len(self.text), self.cursor + (1 if key == "right" else -1)))
+            elif key in ("up", "down"):
+                rows = self.text.split("\n")
+                row = self.text.count("\n", 0, self.cursor)
+                col = self.cursor - self.text.rfind("\n", 0, self.cursor) - 1
+                dest = min(len(rows)-1, max(0, row + (1 if key == "down" else -1)))
+                self.cursor = sum(len(line)+1 for line in rows[:dest]) + min(col, len(rows[dest]))
+            elif key in ("\x7f", "\b") and self.cursor:
+                self.text = self.text[:self.cursor-1] + self.text[self.cursor:]
+                self.cursor -= 1
+                self.output = []
+            elif key in ("\r", "\n"):
+                self.insert("\n")
+            elif isinstance(key, tuple) and key[0] == "paste":
+                self.insert(key[1])
+            elif isinstance(key, str) and len(key) == 1 and key.isprintable():
+                self.insert(key)
+
+    def command(self, study, op, arg):
+        if op == "cache":
+            self.show("CACHE", cache_lines(study.player.report))
+            return
+        p = study.project
+        if not p:
+            raise ValueError("Requires --project")
+        study.review = None
+        target = address(study.current["ref"])
+        pos = p.sources.get(target)
+        if op == "select":
+            if arg == "clear":
+                study.marks.clear()
+            elif arg in ("all", "track", "siblings"):
+                indices = {"all": range(len(study.events)), "track": [
+                    i for i,name in enumerate(study.names) if name == study.name],
+                    "siblings": study.relatives()}[arg]
+                study.marks = {address(study.events[i]["ref"]) for i in indices}
+            else:
+                raise ValueError(":select track / siblings / all / clear")
+            study.message = f"{len(study.marks)} marked"
+        elif op == "nix":
+            if arg:
+                self.text, self.cursor = arg, len(arg)
+            self.show("NIX", [])
+        elif op == "tools":
+            self.show("TOOLS", [":tool " + name for name in p.tools] or ["No project tools"])
+        elif op == "tool":
+            self.run(study, tool=arg)
+        elif op == "rule":
+            args = arg.split()
+            family = len(args) >= 2 and args[1] == "family"
+            if family:
+                args.pop(1)
+            if not args or args[1:] not in ([], ["exact"], ["follow"]):
+                raise ValueError(":rule NAME [family] [exact|follow]")
+            self.run(study, rule=args[0], mode=args[1] if len(args) > 1 else None,
+                     family=target if family else None)
+        elif op == "members":
+            self.show("MEMBERS", member_lines(study.result.get("memberships", {})))
+        elif op == "refresh":
+            self.run(study, rule=arg, refresh=True)
+        elif op in ("order", "bypass", "enable"):
+            args = arg.split()
+            if op == "order":
+                if len(args) != 2 or args[1] not in ("rule-first", "manual-first"):
+                    raise ValueError(":order NAME rule-first|manual-first")
+                self.run(study, rule=args[0], policy=args[1])
+            else:
+                self.run(study, rule=arg, policy=op)
+        elif op == "why":
+            event = study.current
+            info = event.get("transform")
+            lines = [target]
+            if info:
+                order = info.get("order", "rule-first")
+                lines.append(f"{info['name']} v{info['version']} · {order} · {info['state']}")
+            lines.extend(f"{path_label(step):16} {step['value']:.5g}" for step in velocity_path(event))
+            lines.append(f"final velocity   {event['effective']['velocity']:.5g}")
+            if study.result["issues"]:
+                lines.append("Pending changes · :review")
+            self.show("VELOCITY", lines)
+        elif op == "rules":
+            lines = [f":rule {name} · v{col['version']}" for name, col in p.velocity_rules.items()]
+            notes = {address(e["ref"]): e for e in study.events}
+            for i, check in enumerate(study.checks, 1):
+                if "transform" not in check:
+                    continue
+                info, key = check["transform"], address(check["ref"])
+                line = f"#{i} {info['name']} v{info['version']} · {check['mode']} · {key} · "
+                if info["state"] == "blocked":
+                    line += check["code"] or "group blocked"
+                else:
+                    e = notes[key]
+                    line += (f"{path_values(e['velocityPath'])} · {info.get('order', 'rule-first')} "
+                             f"· {info['state']}")
+                lines.append(line)
+            self.show("RULES", lines or ["No project velocity rules"])
+        elif op == "editor":
+            if arg not in ("", "entry"):
+                raise ValueError("Use :editor or :editor entry")
+            study.player.pause()
+            study.editor = pos if pos and not arg else dict(file=str(p.path), line=1)
+        elif op == "source":
+            if not pos:
+                raise ValueError("No source hint · :editor opens entry file")
+            path, line = Path(pos["file"]), pos["line"]
+            rows = path.read_text(encoding="utf-8").splitlines()
+            self.show("SOURCE", [f"{path.relative_to(p.path.parent)}:{line}  ·  :line {line}"] +
+                      [f"{'>' if i == line else ' '} {i:4}  {rows[i-1]}"
+                       for i in range(max(1, line-2), min(len(rows), line+2)+1)])
+        elif op == "line":
+            file = pos["file"] if pos else str(p.path)
+            name, _, number = arg.rpartition(" ")
+            if name:
+                file = str((p.path.parent/name).resolve())
+            line = int(number)
+            marks = {k for k,loc in p.sources.items() if loc == dict(file=file, line=line)}
+            if not marks:
+                raise ValueError("No events on that line")
+            study.marks = marks
+            study.index = next(i for i,e in enumerate(study.events) if address(e["ref"]) in marks)
+            study.reveal()
+            study.message = f"{len(marks)} events from line {line}"

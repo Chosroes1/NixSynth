@@ -1,0 +1,50 @@
+# Load one trusted local Nix expression. Never interpolate paths into Nix code.
+{ input }:
+let
+  request = builtins.fromJSON (builtins.readFile input);
+  path = if builtins.isString request then request else request.path;
+  source = import ./load.nix path;
+  # Plain score.nix values can omit the optional track and instrument helpers.
+  defaults = e: e // { value = {
+    track = e.ref.pattern;
+    engine = "pluck";
+    velocity = 0.7;
+  } // e.value // {
+    params = { pick = 0.24; pan = 0; decay = 0.3; } // e.value.params;
+  }; };
+  events = map defaults source.score.events;
+  rules = source.velocityRules or {};
+  compute = rule: note:
+    let
+      v = rule.apply note;
+      result = builtins.tryEval (
+        if (builtins.isInt v || builtins.isFloat v) && v >= 0 && v <= 1
+        then v else null
+      );
+    in if result.success then result.value else null;
+  velocityColumn = _: rule: assert builtins.isFunction rule.apply; {
+    inherit (rule) version;
+    values = map (e: compute rule e.value) events;
+  };
+  routes = import ./dsp/routes.nix {
+    inherit (source) bpm;
+    rate = if builtins.isString request then 44100 else request.rate;
+    tracks = map (e: e.value.track) events;
+  };
+  base = {
+    inherit (source) title bpm;
+    tools = builtins.attrNames (source.tools or {});
+    id = source.id or path;
+    score = source.score // { inherit events; };
+    velocityRules = builtins.mapAttrs velocityColumn rules;
+  } // (if source ? mix then { mix = source.mix routes; } else {});
+  # A new manual input needs the actual Nix function, even for nonlinear rules.
+  # Verify the visible project before using indices from the loaded snapshot.
+  snapshot = if builtins.attrNames rules == [] then null
+    else builtins.hashString "sha256" (builtins.toJSON base);
+  manualValue = row:
+    let note = (builtins.elemAt events row.index).value;
+    in compute rules.${row.name} (note // { inherit (row) velocity; });
+in if builtins.isString request || !(request ? snapshot) then base // { inherit snapshot; }
+   else if snapshot != request.snapshot then throw "Project changed on disk. Reload before changing rule inputs"
+   else map manualValue request.inputs
