@@ -34,12 +34,12 @@ def write_page(directory, study, stats, *, project=True, targets=None, action=No
         data["targets"] = [address(e["ref"]) for e in edited]
         data["fields"] = sorted({k for e in edited for k in changes(e)})
         if targets is not None:
-            data.update(action=action, fields=["duration" if action == "gate-order" else "velocity"])
+            data.update(action=action, fields=["duration" if action in ("gate-order", "swing") else "velocity"])
             if action != "refresh" and edited:
                 first = edited[0]
                 old = next(e for e in study["before"]["events"] if e["ref"] == first["ref"])
-                key = {"pitch-order": "performancePath", "gate-order": "articulationPath"}.get(
-                    action, "velocityPath")
+                key = {"pitch-order": "performancePath", "gate-order": "articulationPath",
+                       "swing": "onsetPath"}.get(action, "velocityPath")
                 data["paths"] = [old[key], first[key]]
         # A releasable listening bundle needs no old session or source file paths.
         data["study"] = dict(title=study["title"], tracks=study["tracks"], after=dict(

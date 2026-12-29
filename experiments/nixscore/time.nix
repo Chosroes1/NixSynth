@@ -21,11 +21,13 @@ let
       left = div y.den g;
       right = div x.den g;
     in f (x.num * left) (y.num * right) (x.den * left);
-in {
-  inherit fraction normalize;
-  positive = x: if isInt x then x > 0 else builtins.isAttrs x
+  # Signed beat offsets may be zero. Reject extra fields in rule data.
+  valid = x: isInt x || builtins.isAttrs x
     && builtins.attrNames x == [ "den" "num" ]
-    && isInt x.num && isInt x.den && x.num > 0 && x.den > 0;
+    && isInt x.num && isInt x.den && x.den > 0;
+in {
+  inherit fraction normalize valid;
+  positive = x: valid x && (if isInt x then x else x.num) > 0;
   zero = fraction 0 1;
   add = common (a: b: den: fraction (a + b) den);
   subtract = common (a: b: den: fraction (a - b) den);

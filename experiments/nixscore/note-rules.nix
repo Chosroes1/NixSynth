@@ -1,18 +1,24 @@
 # A rule sees the current note and returns only the fields it wants to write.
 # Keep the pitch range of the offline instruments, including fractional pitches.
-{ withDuration }:
+{ withDuration, withOnset ? false }:
+assert !withOnset || withDuration;
 let
   inherit (builtins) attrNames isAttrs isFloat isFunction isInt isString foldl' toJSON;
   number = x: isInt x || isFloat x;
   pitch = x: number x && 0 <= x && x <= 127;
   unit = x: number x && 0 <= x && x <= 1;
   time = import ./time.nix;
-  fields = [ "pitch" "velocity" ] ++ (if withDuration then [ "duration" ] else []);
+  fields = { pitch = true; velocity = true; }
+    // (if withDuration then { duration = true; } else {})
+    // (if withOnset then { at = true; } else {});
+  onset = x: time.valid x && (time.normalize x).num >= 0;
   valid = note: pitch (note.pitch or null) && unit (note.velocity or null)
-    && (!withDuration || time.positive (note.duration or null));
-  normalize = note: if withDuration then note // { duration = time.normalize note.duration; } else note;
-  values = note: { inherit (note) pitch velocity; }
-    // (if withDuration then { duration = time.normalize note.duration; } else {});
+    && (!withDuration || time.positive (note.duration or null))
+    && (!withOnset || onset (note.at or null));
+  normalize = note: note
+    // (if withDuration then { duration = time.normalize note.duration; } else {})
+    // (if withOnset then { at = time.normalize note.at; } else {});
+  values = note: builtins.intersectAttrs fields (normalize note);
   text = x: isString x && x != "";
   check = step:
     if !(text (step.id or null) && text (step.name or null)
@@ -31,7 +37,7 @@ let
       bypass = step.bypass or false;
       note = normalize input;
       patch = if bypass then {} else step.apply params note;
-      unknown = attrNames (removeAttrs patch fields);
+      unknown = attrNames (removeAttrs patch (attrNames fields));
       next = note // patch;
     in
       if !valid input then
@@ -40,6 +46,7 @@ let
       else if unknown != [] then { issue = { code = "unsupported-fields"; inherit unknown; }; }
       else if !pitch next.pitch then { issue.code = "invalid-pitch"; }
       else if !unit next.velocity then { issue.code = "invalid-velocity"; }
+      else if withOnset && !onset next.at then { issue.code = "invalid-onset"; }
       else if withDuration && !time.positive next.duration then { issue.code = "invalid-duration"; }
       else {
         note = normalize next;

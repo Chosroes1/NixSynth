@@ -14,8 +14,17 @@ document.querySelector("main > p").textContent =
   "在同一份编排里比较局部修改。橙色标出编辑目标，浅色轮廓表示同源音符。";
 $("mode0").textContent = "A　无编辑";
 const gateOrder = data.action === "gate-order";
+const swing = data.action === "swing";
 const fraction = d => d.den === 1 ? String(d.num) : d.num + "/" + d.den;
-if (gateOrder) {
+if (swing) {
+  document.querySelector("header span").textContent = "◆ NIXSYNTH / 08";
+  document.querySelector("main > p").textContent =
+    "橙色的四个弱拍都推迟了 " + fraction(data.paths[0][0].params.by) +
+    " 拍。上条 A 保持按键时长，下条 B 在原拍位松键。按 1、2 对听，按 3 听差分与回声。";
+  $("mode0").textContent = "A　保持时长";
+  $("mode1").textContent = "B　保持松键";
+  document.querySelector("h2").textContent = "同一小节的两种摇摆奏法";
+} else if (gateOrder) {
   document.querySelector("header span").textContent = "◆ NIXSYNTH / 07";
   document.querySelector("main > p").textContent =
     "橙色音符同时起音。上条是 A，下条是 B。按 1、2 比较松键后的余音，按 3 单听差分。";
@@ -82,7 +91,7 @@ $("reuse").textContent = "复用 " + stats.reusedVoices + " / " + events.length 
 $("address").textContent = data.targets.join(" · ");
 document.querySelector(".metrics small").textContent = "编辑涉及的字段";
 $("picks").textContent = data.fields.join(" · ");
-if (gateOrder) {
+if (gateOrder || swing) {
   document.querySelector(".metrics small").textContent = "时值 A → B（拍）";
   $("picks").textContent = data.paths.map(p => fraction(p.at(-1).output.duration)).join(" → ");
 } else if (data.action === "pitch-order") {
@@ -128,7 +137,7 @@ for(const event of [...events].sort((a,b)=>Number(!!a.edit)-Number(!!b.edit))){
   const color=event.edit?"#ffba76":colors[study.tracks.indexOf(v.track)%colors.length];
   const x=q(v.at)*scale, y=12+(high-v.pitch)*196/Math.max(1,high-low);
   const width=Math.max(1,q(v.duration)*scale);
-  if (gateOrder && event.edit) {
+  if ((gateOrder || swing) && event.edit) {
     for (const [i, path] of data.paths.entries())
       rect(x,y-4+i*8,q(path.at(-1).output.duration)*scale,5,color,"none",1);
     continue;

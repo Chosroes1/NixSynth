@@ -44,6 +44,16 @@ vm.runInNewContext(script, {
   assert.equal(get("address").textContent, target || "c/high/lights/hit");
   if(target){
     assert.ok(get("picks").textContent.includes(process.argv[4] || "velocity"));
+    if(get("mode0").textContent === "A　保持时长"){
+      assert.equal(get("mode1").textContent, "B　保持松键");
+      assert.match(get("main > p").textContent, /1\/6/);
+      const bars = get("svg").children.filter(r=>r.fill==="#ffba76");
+      assert.equal(bars.length, 8);
+      for(let i=0;i<8;i+=2){
+        assert.equal(bars[i].x, bars[i+1].x);
+        assert.ok(Number(bars[i].width)>Number(bars[i+1].width));
+      }
+    }
     if(get("mode0").textContent === "A　先减半"){
       assert.equal(get("mode1").textContent, "B　先限长");
       const [a,b] = get(".trace").children.slice(-2);

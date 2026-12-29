@@ -1,6 +1,6 @@
 # Membership always uses the input score. Validation and note updates belong
 # to the particular rule language. Groups commit all their members together.
-{ op, apply, read, check ? (_: []) }:
+{ op, apply, read, check ? (_: []), inRange ? null }:
 let
   inherit (builtins) attrNames concatMap filter foldl' groupBy hasAttr head length map toJSON;
   pathField = "${op}Path";
@@ -14,6 +14,12 @@ let
   perform = { score, steps, policy ? "downstream" }:
     let
       original = index score.events;
+      # Only onset-aware rules require a bounded input timeline. Check even
+      # unselected notes, and validate every intermediate move before commit.
+      outside = note: inRange != null && !inRange score.length note;
+      invalid = if inRange == null then [] else
+        concatMap (e: if e.value.kind == "note" && outside e.value
+          then [ { code = "input-outside-score"; inherit (e) ref; } ] else []) score.events;
       unique = eventSet (map (s: { name = s.id; value = true; }) steps);
       advance = state: step:
         let
@@ -33,6 +39,10 @@ let
               attempt = builtins.tryEval (apply step previous.note);
               result = if attempt.success then attempt.value else { issue.code = "rule-failed"; };
             in if result ? issue then { issue = result.issue // { inherit (e) ref; }; }
+            else if outside result.note then { issue = {
+              code = "onset-outside-score"; inherit (e) ref; inherit (result.note) at;
+              inherit (score) length;
+            }; }
             else {
               inherit (e) ref;
               inherit (result) note;
@@ -55,7 +65,7 @@ let
           groups = state.groups ++ [ group ];
         };
       result = foldl' advance { values = {}; blocked = {}; groups = []; } steps;
-      issues = concatMap (g: g.issues) result.groups;
+      issues = invalid ++ concatMap (g: g.issues) result.groups;
       resolve = e:
         let row = result.values.${key e} or null;
         in {

@@ -1,9 +1,9 @@
-{ op, language }:
+{ op, language, inRange ? null }:
 let
   inherit (builtins) any concatMap elem filter groupBy head length;
   inherit (language) apply check values;
   rules = import ./rule-score.nix {
-    inherit op apply check;
+    inherit op apply check inRange;
     read = values;
   };
 

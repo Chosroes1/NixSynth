@@ -129,7 +129,7 @@ Enter 将编辑提交到当前会话。`:w` 在 `out/sessions/` 中新建 JSON �
 - `:rule 名称` 绑定工程定义的力度规则，重载时根据原谱重算。加 `family` 可跟踪本轨同原型、同事件名的实例。`:members` 查看成员，`:refresh 名称` 预览新增成员，Enter 确认。
 - `:why` 显示力度计算过程。`:bypass 名称` 和 `:enable 名称` 分别旁通和恢复规则。
 
-音高、力度和时值的组合变换可以直接写入 Nix 工程，见[乐谱变换](manual/score.md#variation)和[演奏规则](experiments/007-articulation.md)。独立实验的 `*-study-1` 文件使用各自的函数表，不能作为普通工程的 `--session`。
+音高、力度、时值和起音的组合变换可以直接写入 Nix 工程，见[乐谱变换](manual/score.md#variation)、[时值规则](experiments/007-articulation.md)和[起音规则](experiments/008-onset.md)。独立实验的 `*-study-1` 文件使用各自的函数表，不能作为普通工程的 `--session`。
 
 <a id="export"></a>
 ## 6. 会话与导出
