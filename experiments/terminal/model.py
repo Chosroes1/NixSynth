@@ -9,6 +9,7 @@ import subprocess
 from lab import address, beat, evaluate, read_edits
 from gestures import append_steps, gesture, parse_gesture, snapshot as timing_snapshot
 from pluck import plan
+from pitch_motion import amend_pitch, fine_pitch, nudge, onset_key, toggle_anchor
 from project import Project, TimelineError, drop_step, repair, update
 from timeline import markers, open_for_review, parse_position, position, review_reload
 from rules import editable_velocity, freeze_family, manual_base, without_rule
@@ -55,13 +56,13 @@ class Study:
         self.draft = self.edit_base = self.command = self.drag = None
         self.binding_mode = None
         self.keep_off = self.needs_freeze = False
-        self.gate_input = None
+        self.gate_input = self.pitch_input = None
         self.message = ""
         self.quit = self.help = False
         self.span = min(16., float(self.length))
         self.start = 0.
-        self.center = self.note["pitch"]
         self.scale = 1
+        self.center = round(onset_key(self.note))
         self.split = 1/3
         self.follow = True
         self.reveal()
@@ -78,9 +79,6 @@ class Study:
         events = sorted(result["events"], key=lambda e: beat(e["effective"]["at"]))
         if not events:
             raise ValueError("No notes to select. Use workbench.py review/drop for an empty score.")
-        for e in events:
-            if type(e["effective"]["pitch"]) is not int:
-                raise ValueError("Terminal study requires integer pitches")
         length = beat(result["length"])
         if length <= 0 or any(beat(e["effective"]["at"]) >= length for e in events):
             raise ValueError("Terminal view requires positive length and starts inside the score")
@@ -226,6 +224,10 @@ class Study:
         e = self.current
         old, n = manual_base(e), e["effective"]
         change = copy.deepcopy(e["edit"] or {"ref": e["ref"]})
+        if param == 0 and self.project and (fine_pitch(e) or self.scale < 1):
+            self.change(nudge(e, change, direction * min(self.scale, 1)) if direction
+                        else amend_pitch(e, ["anchor=inherit"]))
+            return
         fields = change.setdefault("set", {})
         params = fields.setdefault("params", {})
         # Zero direction explicitly removes only this field's local edit.
@@ -257,8 +259,26 @@ class Study:
             del change["set"]
         self.change(change)
 
+    def pitch_key(self, key):
+        if key == "esc":
+            self.pitch_input = None
+        elif key in ("\r", "\n"):
+            self.change(amend_pitch(self.current, self.pitch_input.split()))
+            self.param = 0
+            self.pitch_input = None
+        elif key in ("\x7f", "\b"):
+            self.pitch_input = self.pitch_input[:-1]
+        elif isinstance(key, tuple) and key[0] == "paste":
+            self.pitch_input += key[1].strip()
+        elif isinstance(key, str) and len(key) == 1 and key.isprintable():
+            self.pitch_input += key
+
     def pitch_mode(self):
         e = self.current
+        if self.project and (fine_pitch(e) or self.scale < 1):
+            self.change(toggle_anchor(e))
+            self.param = 0
+            return
         change = copy.deepcopy(e["edit"] or {"ref": e["ref"]})
         fields = change.setdefault("set", {})
         if "pitch" in fields:
@@ -322,11 +342,15 @@ class Study:
                 change.pop("shift", None)
                 if delta:
                     change["shift"] = {"num": delta.numerator, "den": delta.denominator}
-        change.pop("transpose", None)
-        if "pitch" in change.get("set", {}):
-            change["set"]["pitch"] = key
-        elif key != e["inherited"]["pitch"]:
-            change["transpose"] = key - e["inherited"]["pitch"]
+        if semitones:
+            if self.project and (fine_pitch(e) or self.scale < 1):
+                change = nudge(e, change, semitones)
+            else:
+                change.pop("transpose", None)
+                if "pitch" in change.get("set", {}):
+                    change["set"]["pitch"] = key
+                elif key != e["inherited"]["pitch"]:
+                    change["transpose"] = key - e["inherited"]["pitch"]
         self.change(change)
         self.needs_freeze |= locked
 
@@ -356,8 +380,8 @@ class Study:
         at = float(beat(self.note["at"]))
         if not self.start <= at < self.start + self.span:
             self.pan(at - self.span/2)
-        if abs(self.center - self.note["pitch"]) > 3*self.scale:
-            self.center = self.note["pitch"]
+        if abs(self.center - onset_key(self.note)) > 3*self.scale:
+            self.center = round(onset_key(self.note) / self.scale) * self.scale
 
     def zoom(self, factor, anchor=.5):
         span = min(float(self.length), max(1., self.span * factor))
@@ -557,6 +581,9 @@ class Study:
             self.review = None
             if key == "esc":
                 return
+        if self.pitch_input is not None:
+            self.pitch_key(key)
+            return
         if self.gate_input is not None:
             self.gate_key(key)
             return
@@ -571,6 +598,8 @@ class Study:
                 self.panel.audition(self, key)
             elif self.project and key == "k":
                 self.keep_off = not self.keep_off
+            elif self.project and key == "t":
+                self.pitch_input = ""
             elif self.project and key == "g":
                 self.gate_input = ""
             elif self.project and key == "G":
@@ -634,7 +663,10 @@ class Study:
             self.follow = False
             self.pan(self.start + self.span * (.5 if key == "." else -.5))
         elif key in ("v", "V"):
-            self.scale = max(1, min(8, self.scale * 2 if key == "v" else self.scale//2))
+            scales = ([.01, .05, .1, .25, .5] if self.project else []) + [1, 2, 4, 8]
+            index = scales.index(self.scale) + (1 if key == "v" else -1)
+            self.scale = scales[max(0, min(index, len(scales)-1))]
+            self.center = round(onset_key(self.note) / self.scale) * self.scale
         elif key in ("<", ">"):
             self.split = max(.2, min(.65, self.split + (.05 if key == "<" else -.05)))
         elif key == "f":

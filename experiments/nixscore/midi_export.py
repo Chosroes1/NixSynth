@@ -7,8 +7,10 @@ from io import BytesIO
 import mido
 
 from midi_check import ticks, verify
+import midi_bend
+from pitch_motion import motion, validate_range
 from tuning import midi_key, tuned
-from tempo_map import TempoMap, rational
+from tempo_map import TempoMap, rational, clock_for
 
 PPQ = 480
 RAMP_ERROR_US = 100
@@ -138,7 +140,7 @@ def conductor(study, span, stop=None):
     return track, timing
 
 
-def performance(study):
+def performance(study, *, bend=False):
     result = study["after"]
     if result["issues"]:
         raise ValueError(result["issues"])
@@ -149,6 +151,8 @@ def performance(study):
             raise ValueError("More than 16 tracks require explicit MIDI routing")
         channels = {name: i for i, name in enumerate(study["tracks"])}
     events = {name: [] for name in channels}
+    rows = {name: [] for name in channels}
+    bent = set()
     omitted = set()
     silent = 0
     for item in result["events"]:
@@ -159,7 +163,19 @@ def performance(study):
         name = note.get("track", ref["pattern"])
         if name not in channels:
             raise ValueError(f"No MIDI channel for {name}")
-        pitch = midi_key(note, ref)
+        if motion(note):
+            if not bend:
+                raise ValueError(f"Unrepresentable pitch motion at {ref}. Use WAV or midi --bend")
+            validate_range(note, ref)
+            omitted.add("continuous pitch motion")
+        try:
+            pitch = midi_key(note, ref)
+        except ValueError:
+            if not bend or not 0 <= note["pitch"] <= 127:
+                raise
+            pitch = None
+        if motion(note) or pitch is None:
+            bent.add(name)
         if tuned(note):
             omitted.add("pitchSource")
         if not 0 < note["velocity"] <= 1:
@@ -167,6 +183,8 @@ def performance(study):
         start = ticks(note["at"], PPQ)
         end = start + ticks(note["duration"], PPQ)
         velocity = max(1, round(note["velocity"] * 127))
+        if bend:
+            rows[name].append((start, end, velocity, note, ref))
         events[name].extend([(start, velocity, pitch), (end, 0, pitch)])
         omitted.update("params." + key for key in note["params"])
         if "engine" in note:
@@ -182,8 +200,14 @@ def performance(study):
             omitted.add("continuous tempo curve")
         if any("pickup" in r or "short" in r or "q" in r for r in study["timeline"]["signatures"]):
             omitted.add("partial bar layout")
+    approximation = dict(rangeSemitones=2, centsPerStep=midi_bend.STEP, samples=0, notes=[])
     for name, notes in events.items():
         track = mido.MidiTrack([mido.MetaMessage("track_name", name=name)])
+        if name in bent:
+            last = midi_bend.encode(track, name, channels[name], rows[name], clock_for(study), PPQ, approximation)
+            track.append(mido.MetaMessage("end_of_track", time=max(0, span - last)))
+            midi.tracks.append(track)
+            continue
         active = set()
         last = 0
         # Release before retrigger at the same tick. Refuse ambiguous unisons.
@@ -203,11 +227,13 @@ def performance(study):
     report = dict(ppq=PPQ, **timing, channels=channels,
                   notes=sum(map(len, events.values())) // 2, skippedSilent=silent,
                   omitted=sorted(omitted) + ["identity", "transforms", "edit layer", "release tail"])
+    if bent:
+        report["bendApproximation"] = approximation
     return midi, report
 
 
-def write_midi(study, path):
-    midi, report = performance(study)
+def write_midi(study, path, *, bend=False):
+    midi, report = performance(study, bend=bend)
     stream = BytesIO()
     midi.save(file=stream)
     encoded = stream.getvalue()

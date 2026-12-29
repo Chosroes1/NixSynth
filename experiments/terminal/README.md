@@ -79,10 +79,11 @@ python -B experiments/terminal/studio.py --project experiments/nixscore/examples
 | 进入编辑 | `i` 或 `:edit`，暂停播放并保留原值 |
 | 选择参数 | Tab 或点击参数名 |
 | 调值 | 编辑时 ↑ ↓ 调整相对音高、拨弦点或力度，退格恢复当前字段的继承 |
+| 微分音与逐音曲线 | 普通工程按 `V` 放大到音分网格。编辑时按 `t` 输入 `cents=25 glide=50 vib=5,12` 后按 Enter 应用到草稿。用 `a`、`b` 对听，详见[逐音编辑](../../docs/manual/pitch.md) |
 | 移动音符 | 编辑时 ← → 每步 1/12 拍，拖动选中音可同时改变起点与音高 |
 | 切换保持时长或保持松键 | 普通工程编辑时按 `k`。切换只影响后续移动。`KEEP OFF` 下按移动前的松键重新计算时长 |
 | 手调按键时长 | `g` 后输入正整数或分数，例如 `1/4`，Enter 预览，Esc 退出输入。大写 `G` 移除手调时长和设时长步骤，将锁定松键的步骤改成平移，保留起音移动 |
-| 保留步骤 | 大写 `S` 提交。重开时在当前原谱和已有手调值上依次重算。会话使用实验标识 `nixscore-gesture-study-1` |
+| 保留步骤 | 大写 `S` 提交。重开时在当前原谱和已有手调值上依次重算。会话使用实验标识 `nixscore-gesture-study-1`，同时含逐音音高修改时用 `nixscore-pitch-study-1` |
 | 固定结果 | 大写 `F` 合并当前音的时间步骤。平移保留相对偏移，锁定松键的结果保存为固定时长 |
 | 查看与修复 | `:gestures` 列出当前音的步骤。也可先 `:review N` 再 `:gestures` 检查第 N 条修改。`:dropstep N K` 只移除其第 K 步，编号从 1 开始，可撤销 |
 | 局部试听 | `a` 听进入编辑时的版本，`b` 听当前草稿，空格暂停或从片段开头听草稿 |
@@ -94,7 +95,7 @@ python -B experiments/terminal/studio.py --project experiments/nixscore/examples
 
 冒号命令都按 Enter 执行。单按 q 或 Ctrl-C 不会退出。普通模式点击弦线也不会改谱。编辑模式只预览当前目标，先提交或取消才能换目标、保存、播放整曲或退出。星号表示编辑层与上次保存不同。关闭整个终端或强制结束进程仍会丢失未保存的操作。
 
-原型 Nix、试听状态、撤销历史和布局都不写入。旧模式用同一版本重开，例如 `python -B experiments/terminal/studio.py --wide --session out/sessions/文件名.json`。两轨版本省略 `--wide`，其编辑层也可交给首轮的 lab.py。旧模式的失效引用会报错。重定位实验仅在 `--project` 入口开启。卷帘目前只支持整数音高。
+原型 Nix、试听状态、撤销历史和布局都不写入。旧模式用同一版本重开，例如 `python -B experiments/terminal/studio.py --wide --session out/sessions/文件名.json`。两轨版本省略 `--wide`，其编辑层也可交给首轮的 lab.py。旧模式的失效引用会报错。重定位实验仅在 `--project` 入口开启。普通工程可在卷帘中显示微分音和逐音曲线。
 
 ## 时间轴与视图
 

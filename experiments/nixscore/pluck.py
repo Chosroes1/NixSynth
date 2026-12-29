@@ -13,6 +13,7 @@ import numpy as np
 import soundfile as sf
 
 import graph
+from pitch_motion import motion, oscillator, validate_range
 from tuning import frequency, validate_tuning
 from tempo_map import TempoMap, clock_for
 
@@ -80,6 +81,7 @@ def validate(note, ref, gate):
             and 0 <= attack <= 2):
         raise ValueError(f"Out of range pluck parameter at {ref}")
     validate_tuning(note, ref)
+    validate_range(note, ref)
 
 
 def synthesize(note, ref, gate, size):
@@ -87,8 +89,9 @@ def synthesize(note, ref, gate, size):
     params = note["params"]
     pick, pan, decay = params["pick"], params["pan"], params["decay"]
     freq = frequency(note)
+    cycles, peak_hz = oscillator(note, gate, size, RATE)
     if note.get("engine") == "graph":
-        dry, left, right = graph.execute(params, RATE, gate, size, freq)
+        dry, left, right = graph.execute(params, RATE, gate, size, freq, cycles=cycles)
         stereo = (1-pick) * dry[:, None] + pick * np.column_stack((left, right))
         # Leave gain fixed across A/B. Fade the truncated feedback tail.
         tail = min(size, round(.005*RATE))
@@ -109,35 +112,42 @@ def synthesize(note, ref, gate, size):
         spectrum = np.fft.rfft(cycle) / len(cycle)
         wave = np.zeros_like(t)
         for n, coefficient in enumerate(spectrum[1:], 1):
-            if n * freq >= RATE / 2:
+            if n * peak_hz >= RATE / 2:
                 break
             if abs(coefficient) < 1e-10:
                 continue
             scale = 1 if 2*n == len(cycle) else 2
-            phase = 2*np.pi*n*freq*t + np.angle(coefficient)
+            phase = (2*np.pi*n*freq*t if cycles is None else 2*np.pi*n*cycles) + np.angle(coefficient)
             wave += scale * abs(coefficient) * np.sinc(n*pick/2) * np.cos(phase)
         wave *= np.exp(-t/decay)
     elif engine in ("pluck", "reed"):
         wave = np.zeros_like(t)
         for n in range(1, params.get("harmonics", 40)+1):
-            partial = freq * n * (1 + 0.000012 * (n * n - 1))
+            stretch = 1 + 0.000012 * (n * n - 1)
+            partial = peak_hz * n * stretch
             if partial >= RATE / 2:
                 break
             weight = np.sin(np.pi * n * pick) / n**1.24
             if engine == "reed":
                 weight *= 1 if n % 2 else .18
-            wave += weight * np.sin(2 * np.pi * partial * t) * np.exp(-t * (1 + 0.19 * n) / decay)
+            phase = 2 * np.pi * partial * t if cycles is None else 2 * np.pi * n * stretch * cycles
+            wave += weight * np.sin(phase) * np.exp(-t * (1 + 0.19 * n) / decay)
         wave += 0.075 * noise * np.exp(-t / 0.004)
     else:
         # Percussion shares the same time, identity and level contracts.
         # For these voices the pick control sets the amount of transient.
         if engine == "kick":
-            phase = 2*np.pi*freq*(t + .035*(1-np.exp(-t/.014)))
+            if cycles is None:
+                phase = 2*np.pi*freq*(t + .035*(1-np.exp(-t/.014)))
+            else:
+                # Integrate the voice's own attack sweep on top of the bend.
+                phase = 2*np.pi*np.cumsum(np.diff(cycles, prepend=0) *
+                                          (1 + 2.5*np.exp(-t/.014)))
             wave = np.sin(phase) + pick*noise*np.exp(-t/.003)
         elif engine == "snare":
-            wave = np.sin(2*np.pi*freq*t)*np.exp(-t/.044) + pick*2*noise
+            wave = np.sin(2*np.pi*freq*t if cycles is None else 2*np.pi*cycles)*np.exp(-t/.044) + pick*2*noise
         else:
-            wave = np.diff(noise, prepend=0) + pick*np.sin(2*np.pi*freq*t)
+            wave = np.diff(noise, prepend=0) + pick*np.sin(2*np.pi*freq*t if cycles is None else 2*np.pi*cycles)
         wave *= np.exp(-t/decay)
     attack = params.get("attack", .00085)
     if attack:
@@ -164,8 +174,11 @@ class Voice:
 
     def inputs(self):
         # Absolute position only matters through the two rounded endpoints.
+        pitch = frequency(self.note)
+        if motion(self.note):
+            pitch = (pitch, json.dumps(motion(self.note), sort_keys=True))
         return (self.ref, self.note.get("engine", "pluck"),
-                frequency(self.note), self.note["velocity"], self.note["params"],
+                pitch, self.note["velocity"], self.note["params"],
                 self.off - self.start, self.end - self.start)
 
     def sound(self):

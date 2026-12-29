@@ -29,6 +29,11 @@ def parse_args():
     timing.add_argument("--cursor", type=parse_shift, default=parse_shift("0"))
     timing.add_argument("--save", type=Path)
     commands.add_parser("trace").add_argument("target")
+    pitch = commands.add_parser("pitch", help="Preview a tuning anchor and/or pitch motion")
+    pitch.add_argument("target")
+    pitch.add_argument("assignments", nargs="+", metavar="cents=N|hz=N|degrees=N|glide=C|bend=Q:C,...|vib=HZ,C")
+    pitch.add_argument("--mode", choices=["follow", "exact"])
+    pitch.add_argument("--save", type=Path)
     gesture = commands.add_parser("gesture", help="Preview ordered single-note timing steps")
     gesture.add_argument("target")
     gesture.add_argument("steps", nargs="*", metavar="move=Q|lock=Q|gate=Q")
@@ -40,6 +45,8 @@ def parse_args():
     for command in ("render", "midi", "compare", "listen"):
         op = commands.add_parser(command)
         op.add_argument("output", type=Path)
+        if command == "midi":
+            op.add_argument("--bend", action="store_true", help="Approximate pitch via channel bends (±2 st)")
         if command == "render":
             op.add_argument("--bus", help="Render an active node or @track of an embedded mix")
     for command in ("edit", "retarget", "drop", "drop-step"):
@@ -251,6 +258,18 @@ def dispatch(args):
         return dict(saved=str(args.save), issues=issues, changes=len(new)), int(bool(issues))
     if status:
         return dict(issues=result["issues"]), 1
+    if command == "pitch":
+        from pitch_motion import amend_pitch
+        event = select(events, args.target)
+        edit = amend_pitch(event, args.assignments)
+        new = update(layer, event, edit, args.mode)
+        revised = project.resolve(new)["after"]
+        issues = revised["issues"]
+        if args.save and not issues:
+            project.save(args.save, new)
+        return dict(target=args.target, issues=issues,
+                    saved=str(args.save) if args.save and not issues else None,
+                    event=select(revised["events"], args.target)), int(bool(issues))
     if command == "gesture":
         from gestures import append_steps, parse_gesture, preview
         event = select(events, args.target)
@@ -337,7 +356,7 @@ def dispatch(args):
         return write_mix(study, args.output, mix), 0
     if command == "midi":
         from midi_export import write_midi
-        return write_midi(study, args.output), 0
+        return write_midi(study, args.output, bend=args.bend), 0
     if command == "listen":
         from listen import bundle
         return {"page": str(bundle(args.output, study, mix=project.mix, before_mix=original.mix))}, 0

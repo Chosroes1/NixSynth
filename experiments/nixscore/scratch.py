@@ -33,6 +33,8 @@ def amend(event, patch, length):
     edit = deepcopy(event["edit"] or {"ref": event["ref"]})
     fields = edit.setdefault("set", {})
     if "pitch" in patch:
+        if edit.get("pitchEdit", {}).keys() & {"cents", "hz", "degrees"}:
+            raise ValueError("Use pitch to replace a tuning anchor")
         pitch = patch["pitch"]
         if type(pitch) is not int or not 0 <= pitch <= 127:
             raise ValueError("Expected integer pitch in 0..127")

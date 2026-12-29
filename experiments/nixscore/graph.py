@@ -46,7 +46,7 @@ def validate(graph, rate):
         raise ValueError("Expected dry, left and right outputs")
 
 
-def execute(params, rate, gate, size, hz):
+def execute(params, rate, gate, size, hz, *, cycles=None):
     """One buffer per node, one fresh feedback state per note."""
     bank = {}
     i = np.arange(size, dtype=float)
@@ -54,7 +54,7 @@ def execute(params, rate, gate, size, hz):
         op = node["op"]
         x = bank.get(node.get("input"))
         if op == "triangle":
-            phase = i * (hz * node["ratio"] / rate)
+            phase = i * (hz * node["ratio"] / rate) if cycles is None else cycles * node["ratio"]
             y = 1 - 4 * abs(phase - np.floor(phase) - .5)
         elif op == "mix":
             a = node["amount"]

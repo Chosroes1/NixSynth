@@ -241,7 +241,7 @@ def run(s, draw, *, fd=None, before_wait=None, poll_only=False):
                 if key == "paste":
                     pasted, pasting = [], True
                 elif key == "endpaste":
-                    if pasting and s.panel.mode == "NIX":
+                    if pasting and (s.panel.mode == "NIX" or s.pitch_input is not None):
                         s.action(("paste", "".join(pasted).replace("\r\n", "\n").replace("\r", "\n")))
                         redraw = True
                     pasting = False

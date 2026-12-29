@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nixscore"))
 from lab import address, beat, display
 from pluck import RATE, bounds, synthesize
 from model import Study, family
+from pitch_motion import fine_pitch, motion, offsets, onset_key
+from tuning import frequency
 from timeline import bar_start, group_start, locate, seconds
 from tempo_map import rational
 from panel import path_values
@@ -25,7 +27,21 @@ TABS = ("Roll", "Steps", "Trace", "Tracks")
 
 
 def pitch(n):
-    return "C C# D D# E F F# G G# A A# B".split()[n % 12] + str(n // 12 - 1)
+    key = int(np.floor(n + .5))
+    name = "C C# D D# E F F# G G# A A# B".split()[key % 12] + str(key // 12 - 1)
+    cents = round((n-key)*100, 2)
+    return name + (f"{cents:+g}¢" if cents else "")
+
+
+def grid_label(key):
+    cents = round(key * 100) % 100
+    return f"+{cents:02}" if cents else pitch(round(key))
+
+
+def contour(note, bpm, positions):
+    start, off, _ = bounds(note, bpm)
+    elapsed = np.array([float(seconds(bpm, Fraction(str(q)))) for q in positions]) - start/RATE
+    return note["pitch"] + offsets(motion(note), elapsed, (off-start)/RATE) / 100
 
 
 def width(text):
@@ -83,7 +99,8 @@ def tint(study, i):
 
 
 def parameters(event):
-    absolute = "pitch" in (event["edit"] or {}).get("set", {})
+    edit = event["edit"] or {}
+    absolute = "pitch" in edit.get("set", {}) or "hz" in edit.get("pitchEdit", {})
     engine = event["effective"].get("engine")
     color = {"hat": "Click", "kick": "Click", "snare": "Click", "table": "Smooth", "graph": "Wet"}
     velocity = "Vel in" if manual_first(event.get("transform", {})) else "Velocity"
@@ -95,7 +112,8 @@ def inspector(s, c, x, w):
     e = s.current
     n, base = e["effective"], e["inherited"]
     c.put(x+2, 3, address(e["ref"])[:w-4], INK)
-    c.put(x+2, 4, f"@{beat(n['at'])}   gate {beat(n['duration'])}   {pitch(n['pitch'])}", FAINT)
+    label = f"@{beat(n['at'])}   gate {beat(n['duration'])}   {pitch(n['pitch'])}"
+    c.put(x+2, 4, label[:w-4], FAINT)
     fixed = "duration" in (e["edit"] or {}).get("set", {})
     report = e.get("gestureReport")
     label = f"{len(report['steps'])} steps" if report else "fixed" if fixed else "inherited"
@@ -110,14 +128,21 @@ def inspector(s, c, x, w):
             c.put(x+2, 10, f"  Vel out  {n['velocity']:.4g}", MINT)
         label = "› " if j == s.param else "  "
         row = f"{label}{name:8} {left:5} → {right:5}" + (" *" if left != right else "")
-        c.put(x+2, 7+j, row, GOLD if s.param == j else INK, ("param", j))
+        if j == 0 and (fine_pitch(e) or motion(n)):
+            row = f"{label}{name:8} {frequency(n):.6f} Hz"
+        c.put(x+2, 7+j, row[:w-4], GOLD if s.param == j else INK, ("param", j))
     bar = w-6
     c.put(x+2, 11, "├" + "─"*bar + "┤", FAINT)
     for i in range(bar):
         c.hits[x+3+i, 11] = ("pick", i/(bar-1))
     c.put(x+3+round((bar-1)*base["params"]["pick"]), 11, "○", SKY)
     c.put(x+3+round((bar-1)*n["params"]["pick"]), 11, "◆", GOLD)
-    c.put(x+2, 12, "0    i to edit    " + " "*(w-23) + "1", FAINT)
+    if motion(n):
+        rate, depth = motion(n)["vibrato"]
+        label = f'{len(motion(n)["points"])} pts · vib {rate:g}Hz ±{depth:g}¢'
+        c.put(x+2, 12, label[:w-4], SKY)
+    else:
+        c.put(x+2, 12, "0    i to edit    " + " "*(w-23) + "1", FAINT)
 
 
 def scope(s, c, x, w, last):
@@ -175,7 +200,8 @@ def roll(s, c, w, last):
     for y in range(top, bottom+1):
         key = s.center + (middle-y)*s.scale
         if 0 <= key <= 127:
-            c.put(2, y, f"{pitch(key):>4}", GOLD if key == s.note["pitch"] else FAINT)
+            selected = abs(key - onset_key(s.note)) <= s.scale / 2
+            c.put(2, y, f"{grid_label(key):>4}", GOLD if selected else FAINT)
     for x in range(cols):
         c.hits[7+x, 4] = ("seek", s.start+x*s.span/cols)
     if table:
@@ -237,16 +263,25 @@ def roll(s, c, w, last):
         end = max(x+1, pos(start + beat(n["duration"])))
         if end <= 7 or x >= w-2:
             continue
-        y = middle - ((n["pitch"] - s.center + s.scale//2)//s.scale)
         color = tint(s, i) if s.names[i] in s.audible() or i == s.index else GRID
-        if top <= y <= bottom:
-            symbol = "◇" if e["edit"] else "▰"
-            if family(e) == family(s.current):
-                symbol = "◆" if i == s.index else "●"
-            if s.marks and address(e["ref"]) in s.marks:
-                symbol = "◈"
-            size = min(w-2,end)-max(7,x)
-            c.put(max(7,x), y, ("╴" if x < 7 else symbol)+"━"*(size-1), color, ("event", i))
+        left, right = max(7, x), min(w-2, end)
+        symbol = "◇" if e["edit"] else "▰"
+        if family(e) == family(s.current):
+            symbol = "◆" if i == s.index else "●"
+        if s.marks and address(e["ref"]) in s.marks:
+            symbol = "◈"
+        head = "╴" if x < 7 else symbol
+        if motion(n):
+            positions = s.start + (np.arange(left, right)-7)*s.span/cols
+            keys = contour(n, s.bpm, positions)
+            rows = middle - np.floor((keys - s.center)/s.scale + .5).astype(int)
+            for col, y in enumerate(rows, left):
+                if top <= y <= bottom:
+                    c.put(col, y, head if col == left else "━", color, ("event", i))
+        else:
+            y = middle - int(np.floor((n["pitch"] - s.center)/s.scale + .5))
+            if top <= y <= bottom:
+                c.put(left, y, head + "━"*(right-left-1), color, ("event", i))
         if velocity and x >= 7 and s.names[i] == s.name:
             for j in range(3):
                 level = min(8, max(0, round(n["velocity"] * 24)-j*8))
@@ -350,6 +385,7 @@ HELP = [
     "+ - zoom · v V pitch scale · , . pan",
     "Drag grid / divider · f follow · < > split",
     "p in edit: lock pitch / relative interval",
+    "t cents=25 glide=50 vib=5,10 · V fine grid",
     ":reload · :review N · :candidate N K",
     ":retarget N [exact|follow] · :drop N",
     "m mark · :select track/siblings/all/clear",
@@ -515,7 +551,8 @@ def draw(s,w,h):
         c.put(45,1,"FOLLOW" if s.follow else "FREE",MINT if s.follow else FAINT)
     if p.silent and w >= 66 and not (s.project and s.project.timeline):
         c.put(54,1,"NULL OUT",GOLD)
-    label = (f"{s.name} · {s.start:g}+{s.span:g}b · {s.scale}st" if s.tab == 0
+    grid = f"{100*s.scale:g}¢" if s.scale < 1 else f"{s.scale}st"
+    label = (f"{s.name} · {s.start:g}+{s.span:g}b · {grid}" if s.tab == 0
              else ("","Events","Origin","Tracks · monitor")[s.tab])
     if s.review is not None:
         review(s,c,main,last)
@@ -566,13 +603,18 @@ def draw(s,w,h):
                   else "a original  b draft  Tab field  ↑↓ adjust")
         if s.project and not (take and p.active):
             toggle = "move" if s.keep_off else "lock"
-            status = f"k {toggle}  g gate  G reset  Tab {parameters(e)[s.param]}"
+            status = f"k {toggle}  g gate  G reset  t tune  Tab {parameters(e)[s.param]}"
             if not wide:
                 status += " " + str((pitch(s.note["pitch"]), s.note["params"]["pick"], editable_velocity(e))[s.param])
+    if s.pitch_input is not None:
+        value = s.pitch_input[-(w-14):]
+        status = s.message or f"Tune {value}▏ cents=25 glide=50 vib=5,10"
     if s.gate_input is not None:
         status = f"Gate (q) {s.gate_input}▏  " + (s.message or "Enter set  Esc back")
     if s.project and not s.message and s.draft is None:
         status = f"m mark [{len(s.marks)}]  :select  :nix  :tools  :source"
+        if fine_pitch(e) or motion(s.note):
+            status = f"{frequency(s.note):.6f} Hz · {pitch(s.note['pitch'])} · V zoom · i t tune"
         pending = [k for k, v in s.result.get("memberships", {}).items() if v["pending"]]
         if pending:
             status = f":members · :refresh {pending[0]} · :freeze {pending[0]}"

@@ -3,6 +3,7 @@
 let
   inherit (builtins) filter groupBy head length map toJSON;
   inherit (import ./edits.nix) resolve;
+  inherit (import ./pitch_edit.nix) scale;
   key = ref: toJSON ref;
   sourceKey = ref: v: toJSON [ ref.pattern ref.event (v.occurrence or null) ];
   describe = event: { inherit (event) ref; inherited = event.value; };
@@ -34,6 +35,7 @@ let
         else if mode == "exact" then (if here.value == old then null else "changed-snapshot")
         else if named && length matches > 1 then "ambiguous-occurrence"
         else if rule old == "unverified" && here.value != old then "needs-review"
+        else if edit ? pitchEdit.degrees && scale old != scale here.value then "changed-scale"
         else null;
     in {
       inherit code ref mode basis;

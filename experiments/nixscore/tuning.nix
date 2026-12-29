@@ -8,6 +8,10 @@ let
   tag = "nixscore-pitch-1";
   tagged = x: isAttrs x && (x._type or null) == tag;
   source = kind: args: args // { _type = tag; inherit kind; };
+  motion = { points ? [ [ 0 0 ] [ 1 0 ] ], vibrato ? [ 0 0 ] }: {
+    _type = "nixscore-motion-1";
+    inherit points vibrato;
+  };
   hz = value: source "hz" { inherit value; };
   cents = base: value: source "cents" { inherit base value; };
   ratio = base: num: den: source "ratio" { inherit base num den; };
@@ -77,5 +81,5 @@ let
          && key >= -1.0e-12 && key <= 127.000000000001) "outside playable range (MIDI 0..127)";
        { inherit pitchSource frequencyHz pitch; };
 in {
-  inherit hz cents ratio equal just scale tagged frequency resolve;
+  inherit motion hz cents ratio equal just scale tagged frequency resolve;
 }

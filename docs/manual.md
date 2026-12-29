@@ -9,7 +9,7 @@ NixSynth 是一个用 Nix 定义乐谱、乐器和混音的合成器。终端编
 | 对象 | 用途 | 参考 |
 | --- | --- | --- |
 | 乐谱 | 定义音符、节奏、片段长度、重复变奏和多轨编排 | [Nix 乐谱](manual/score.md) |
-| 音高与调律 | 可选实验，用 Hz、音分、频率比和音级写谱，以命令行检查和渲染 | [调律手册](manual/tuning.md) |
+| 音高与调律 | 可选实验，用 Hz、音分、频率比和音级写谱，支持微分音卷帘、逐音编辑和连续音高 | [调律](manual/tuning.md) · [滑音、弯音和颤音](manual/pitch.md) |
 | 乐器 | 为每个音生成声音，设置波形、包络、声像和单音效果 | [合成参数](manual/sound.md#pluck) |
 | 混音图 | 合并轨道，处理共享效果和增益自动化 | [总线与自动化](manual/sound.md#bus) |
 | 编辑会话 | 单独保存局部修改、规则和选择依据，重新加载时检查目标 | [会话与导出](#export) |
@@ -114,6 +114,7 @@ python -B "$studio" --project "$project"
 | 进入编辑、选择参数、调值 | `i`、Tab、↑ ↓ |
 | 编辑时移动起音 | ← →，每次 1/12 拍 |
 | 保持时长或松键 | 编辑时按 `k` 切换。锁定松键移动后，按 `S` 保留步骤或按 `F` 固定结果 |
+| 微分音与逐音曲线 | 普通模式按 `V` 放大纵轴。编辑中按 `t` 输入 `cents=25 glide=50 vib=5,12`，Enter 预览。详见[音高手册](manual/pitch.md) |
 | 固定时长、恢复继承 | 编辑时按 `g`，输入正整数或分数后按 Enter 预览。大写 `G` 恢复继承时长 |
 | 切换固定音高与相对移调、恢复字段继承 | `p`、Backspace |
 | 对比编辑前与草稿、提交或取消 | `a` / `b`、Enter / Esc |
@@ -126,7 +127,7 @@ Enter 将编辑提交到当前会话。`:w` 在 `out/sessions/` 中新建 JSON �
 
 普通工程默认平移。切换到 `KEEP OFF` 后，向右移动会缩短按键，向左移动会延长按键。松键取移动前的起音加时长，以四分音符为单位。此处不含乐器释放或效果尾音。
 
-- **保留步骤**　大写 `S` 提交有序操作。用 `:gestures` 复核当前音的每一步。之后继续编辑此音，Enter 默认保留步骤。按 `:w` 时含有步骤的会话使用实验标识 `nixscore-gesture-study-1`，需用支持该实验的版本重开。
+- **保留步骤**　大写 `S` 提交有序操作。用 `:gestures` 复核当前音的每一步。之后继续编辑此音，Enter 默认保留步骤。按 `:w` 时含有步骤且没有逐音音高实验修改的会话使用实验标识 `nixscore-gesture-study-1`，需用支持该实验的版本重开。
 - **固定结果**　大写 `F` 把当前音的时间步骤合并成相对起音偏移和手调时长。只有平移时保留原时长的继承关系。若有锁定松键或手调时长，改长原型后时长仍固定。
 - **复核冲突**　初次锁定松键移动后，Enter 会提示选择。Esc 取消整次编辑。若重开后某一步无效，先用 `:review N` 查看第 N 条修改，`:gestures` 查看步骤，`:dropstep N K` 仅移除其中第 K 步，`u` 可撤销。两种编号均从 1 开始。
 
@@ -199,7 +200,7 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 | 会话无法打开 | 检查工程 ID、入口文件和会话格式 |
 | 无声或没有交互终端 | 检查播放器、`--silent`、静音和独听状态。`--preview Roll` 可打印界面后退出，`render` 可独立验证音频 |
 | 输出已存在 | 指定新文件名或新目录 |
-| MIDI 导出失败 | 确认音高可精确表示为标准整数键，微分音工程可[导出 WAV](manual/tuning.md)。检查同轨同音是否重叠，起音、时值和标记位置乘以 480 后是否为整数，速度渐变是否过陡 |
+| MIDI 导出失败 | 确认音高可精确表示为标准整数键，微分音工程可[导出 WAV](manual/tuning.md) 或选择 [`--bend` 弯音近似](manual/pitch.md#midi-弯音近似)。检查同轨同音是否重叠，起音、时值和标记位置乘以 480 后是否为整数，速度渐变是否过陡 |
 | 超过渲染时限 | 分段编排，为释放尾音预留时间 |
 
 <a id="examples"></a>
@@ -212,7 +213,8 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 | [欢迎来到月面旅行团](manual/moon-tour.md) | `experiments/nixscore/examples/moon-tour/project.nix` | [八小节 Nix 乐谱](../experiments/nixscore/examples/moon-tour/score.nix)，九轨合奏与变奏 |
 | Sketch | `experiments/nixscore/examples/sketch.nix` | 重复、移调、局部编辑与力度规则 |
 | Sketch · Time | `experiments/nixscore/examples/timeline/project.nix` | 固定乐谱与跟随小节的降速点 |
-| Still Water | `experiments/nixscore/examples/tuning/project.nix` | [平均律和纯律大三度对听](manual/tuning.md)，仅命令行 |
+| Still Water | `experiments/nixscore/examples/tuning/project.nix` | [平均律和纯律大三度对听](manual/tuning.md) |
+| Silver Thread | `experiments/nixscore/examples/tuning/motion.nix` | [逐音弯音、滑音与颤音](manual/pitch.md) |
 | Group Pulses | `experiments/nixscore/examples/timeline/groups.nix` | 按拍组生成节奏 |
 | Brook | `experiments/nixscore/examples/tutorial/mix.nix` | 三轨编排与延迟返回 |
 | Estuary | `experiments/nixscore/examples/estuary/production.nix` | 八轨混音与增量渲染 |

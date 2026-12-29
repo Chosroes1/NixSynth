@@ -5,6 +5,7 @@ import re
 
 from lab import address, beat, evaluate, unique_fields
 from gestures import validate_actions
+from pitch_motion import validate_edit
 from pluck import plan, RATE
 from mixgraph import MixGraph
 from tempo_map import TempoMap
@@ -12,6 +13,8 @@ from rules import apply_rules, columns, matches, valid_spec
 
 TIMED_FORMAT = "nixscore-timeline-1"
 GESTURE_FORMAT = "nixscore-gesture-study-1"
+PITCH_FORMAT = "nixscore-pitch-study-1"
+STUDIES = (GESTURE_FORMAT, PITCH_FORMAT)
 FORMAT = "nixscore-review-1"
 RULE_FORMAT = "nixscore-rules-1"
 FAMILY_FORMAT = "nixscore-rules-2"
@@ -19,6 +22,8 @@ ORDER_FORMAT = "nixscore-rules-3"
 
 
 def session_format(changes):
+    if any("pitchEdit" in c["edit"] for c in changes):
+        return PITCH_FORMAT
     if any("gestures" in c["edit"] for c in changes):
         return GESTURE_FORMAT
     if any({"order", "bypass"} & c.get("transform", {}).keys() for c in changes):
@@ -130,6 +135,8 @@ def validate_layer(changes):
                 raise ValueError
             if not isinstance(change["edit"].get("set", {}), dict):
                 raise ValueError
+            if "pitchEdit" in change["edit"]:
+                validate_edit(change["edit"]["pitchEdit"])
             if "gestures" in change["edit"]:
                 validate_actions(change["edit"]["gestures"])
             if address(ref) in seen:
@@ -219,12 +226,12 @@ class Project:
     def session_data(path):
         data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
         timing = None
-        if isinstance(data, dict) and data.get("format") in (TIMED_FORMAT, GESTURE_FORMAT):
+        if isinstance(data, dict) and data.get("format") in (TIMED_FORMAT, *STUDIES):
             validate_layer(data.get("changes"))
-            ordered = session_format(data["changes"]) == GESTURE_FORMAT
-            if ordered != (data["format"] == GESTURE_FORMAT):
-                raise ValueError("Timing steps and session format disagree")
-            if ordered and set(data) == {"format", "project", "changes"}:
+            expected = session_format(data["changes"])
+            if data["format"] != (expected if expected in STUDIES else TIMED_FORMAT):
+                raise ValueError("Edit fields and session format disagree")
+            if expected in STUDIES and set(data) == {"format", "project", "changes"}:
                 return data, None
             if set(data) != {"format", "project", "changes", "timing"} or not isinstance(data["timing"], dict):
                 raise ValueError("Invalid timeline session")
@@ -245,13 +252,13 @@ class Project:
         return self._read(self.session_data(path)[0])
 
     def _read(self, data):
-        formats = (FORMAT, RULE_FORMAT, FAMILY_FORMAT, ORDER_FORMAT, TIMED_FORMAT, GESTURE_FORMAT)
+        formats = (FORMAT, RULE_FORMAT, FAMILY_FORMAT, ORDER_FORMAT, TIMED_FORMAT, *STUDIES)
         if not isinstance(data, dict) or data.get("format") not in formats:
             raise ValueError("Expected a review session with selection evidence")
         if data.get("project") != self.id:
             raise ValueError("Session belongs to another project")
         validate_layer(data.get("changes"))
-        if data["format"] == TIMED_FORMAT or (data["format"] == GESTURE_FORMAT and "timing" in data):
+        if data["format"] == TIMED_FORMAT or (data["format"] in STUDIES and "timing" in data):
             if not self.timing or data.get("timing") != self.timing:
                 raise ValueError("Open this session with its timeline")
         elif data["format"] != session_format(data["changes"]):
@@ -263,7 +270,7 @@ class Project:
         data = dict(format=session_format(changes), project=self.id, changes=changes)
         if self.timing:
             data["timing"] = self.timing
-            if data["format"] != GESTURE_FORMAT:
+            if data["format"] not in STUDIES:
                 data["format"] = TIMED_FORMAT
         encoded = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False)
         with Path(path).open("x", encoding="utf-8") as target:

@@ -13,7 +13,8 @@
 | Brook | [独奏](tutorial/solo.nix)、[三轨](tutorial/arrangement.nix)、[混音](tutorial/mix.nix)，配合写谱与音色教程 |
 | Sketch | [三遍乐句](sketch.nix)，练习局部编辑。[Glass](glass.nix)、[Prism](prism.nix)、[Porcelain](porcelain.nix) 用同一份谱展示不同乐器和效果。[时间实验](../../../docs/experiments/009-timeline.md)延长一个音，比较换拍和变速。可在终端打开[时间轴工程](timeline/project.nix) |
 | Sketch · Curves | [速度与自动化工程](timeline/curves.nix)，比较按拍和按秒的速度渐变、控制点和插值，见[实验记录](../../../docs/experiments/013-curves.md) |
-| Still Water | [十二平均律](tuning/project.nix)与[纯律](tuning/pure.nix)大三度，末尾与 550 Hz 参考音叠加。见[调律手册](../../../docs/manual/tuning.md)，用命令行导出 WAV |
+| Still Water | [十二平均律](tuning/project.nix)与[纯律](tuning/pure.nix)大三度，末尾与 550 Hz 参考音叠加。见[调律手册](../../../docs/manual/tuning.md) |
+| Silver Thread | [逐音曲线工程](tuning/motion.nix)，比较滑音、弯音和颤音，见[终端编辑和 MIDI 近似](../../../docs/manual/pitch.md) |
 | Group Pulses | [四小节节奏](timeline/groups.nix)，修改 7/8 的分组时重新生成音符，见[时间轴手册](../../../docs/manual/timeline.md) |
 | Cut and Count | [节奏工程](timeline/accents.nix)，用弱起、短小节、固定换拍点和嵌套分组生成重音，见[实验记录](../../../docs/experiments/013-meter.md) |
 | Estuary | [八轨编排](estuary/song.nix)、[Enamel 版本](estuary/production.nix)、[Swing 原谱与反馈](onset/original.nix)、[Swing 版本](onset/estuary.nix)，用于多轨试听、[起音对照](../../../docs/experiments/008-onset.md)和缓存验证 |
