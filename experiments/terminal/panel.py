@@ -12,7 +12,8 @@ from transport import audition_window
 from pluck import frame
 from project import TimelineError
 from tempo_map import rational
-from timeline import describe_marker, markers, parse_patch, preview as preview_time
+from timeline import (MarkerReview, compare_time, coordinate, describe_marker, exact, markers,
+                      parse_patch, preview as preview_time)
 
 
 def brief(value):
@@ -105,6 +106,8 @@ class Panel:
         self.output = []
         self.offset = self.scroll_limit = 0
         self.candidate = self.listening = None
+        self.review = None
+        self.opening = False
 
     def show(self, mode, lines):
         self.mode, self.output, self.offset = mode, lines, 0
@@ -167,30 +170,146 @@ class Panel:
             lines.append(row["target"] + "  " + detail)
         self.show("PREVIEW", lines)
 
-    def time_command(self, study, op, arg):
+    def list_markers(self, study, selected=None):
         table = markers(study.project)
+        rows = self.rows = table["signatures"] + table["speeds"]
+        self.row = rows.index(selected) if selected else 0
+        lines = [f'{r["id"]} · {describe_marker(r)}' for r in rows]
+        # Keep the selected row and controls visible even on a narrow screen.
+        self.show("TIMELINE", ["› " + lines[self.row],
+                  "←/→ move · Enter seek · tempo +/- BPM",
+                  "f fixed q · g follow group · ↑/↓ select", "",
+                  *lines, "", ":meter 7/8 2+2+3 at bar 2",
+                  ":tempo 90 at bar 3 beat 2 offset 1/2 as slow",
+                  ":tempo drop NAME · :meter drop NAME"])
+
+    def marker_key(self, study, key):
+        row = self.rows[self.row]
+        if key in ("up", "down"):
+            index = (self.row + (1 if key == "down" else -1)) % len(self.rows)
+            self.list_markers(study, self.rows[index])
+        elif key in ("\r", "\n"):
+            self.mode = None
+            study.seek(float(rational(row["at"])))
+        elif key in ("left", "right"):
+            self.move_marker(study, row, 1 if key == "right" else -1)
+        elif "bpm" in row and key in ("+", "-", "f", "g"):
+            change = dict(position=row["position"], bpm=row["bpm"])
+            q = rational(row["at"])
+            if key in ("+", "-"):
+                change["bpm"] = exact(rational(row["bpm"]) + (1 if key == "+" else -1))
+            else:
+                change["position"] = exact(q) if key == "f" else coordinate(markers(study.project)["signatures"], q)
+            self.time_patch(study, {"tempos": {row["id"]: change}})
+
+    def move_marker(self, study, row, steps):
+        if "bpm" in row:
+            q = rational(row["at"]) + Fraction(steps, 12)
+            if q < 0:
+                raise ValueError("Negative tempo position")
+            pos = row["position"]
+            if isinstance(pos, dict) and "bar" in pos:
+                pos = coordinate(markers(study.project)["signatures"], q)
+            else:
+                pos = exact(q)
+            patch = {"tempos": {row["id"]: dict(position=pos, bpm=row["bpm"])}}
+        else:
+            patch = {"meters": {row["id"]: dict(bar=row["bar"]+steps, groups=row["groups"],
+                                                denominator=row["denominator"])}}
+        self.time_patch(study, patch)
+
+    def time_command(self, study, op, arg):
         if op == "timeline":
-            lines = [f'{r["id"]} · {describe_marker(r)}'
-                     for kind in ("signatures", "speeds") for r in table[kind]]
-            self.show("TIMELINE", lines + ["", ":meter 7/8 2+2+3 at bar 2",
-                       ":tempo 90 at bar 3 as slow · :tempo 90 at q 8 as slow",
-                       ":tempo drop NAME · :meter drop NAME · :seek bar 2"])
-            return
-        patch = parse_patch(study.project, op, arg)
+            self.list_markers(study)
+        else:
+            self.time_patch(study, parse_patch(study.project, op, arg))
+
+    def time_patch(self, study, patch):
         cursor = Fraction(str(study.player.at)).limit_denominator(1000000)
         try:
-            report, project, revised = preview_time(study.project, study.result, study.layer, patch, cursor)
+            result = preview_time(study.project, study.result, study.layer, patch, cursor)
         except TimelineError as exc:
-            self.show("CONFLICT", [json.dumps(i, ensure_ascii=False) for i in exc.issues])
+            self.review_time(study, MarkerReview(study.project, study.layer, patch, exc.issues))
             return
+        self.time_preview(study, *result)
+
+    def review_time(self, study, review, opening=False):
+        study.player.pause()
+        self.opening = opening
+        if not all(i["options"] for i in review.issues):
+            self.show("CONFLICT", [json.dumps(i, ensure_ascii=False) for i in review.issues])
+            return
+        self.review = review
+        self.issue_index = 0
+        self.decisions = [None] * len(review.issues)
+        self.show_choices()
+
+    def show_choices(self):
+        i = self.issue_index
+        issue = self.review.issues[i]
+        lines = [f'{i+1}/{len(self.decisions)} · {issue["code"]} · {issue["kind"]}.{issue["id"]}']
+        if issue["code"] == "changed-marker":
+            for key in ("expected", "current", "after"):
+                lines.append(key + " · " + json.dumps(issue[key], ensure_ascii=False))
+        else:
+            lines.append(f'{rational(issue["bpm"])} BPM · {json.dumps(issue["position"])}')
+        def describe(choice):
+            value = issue["options"][choice]
+            if issue["code"] == "changed-marker":
+                return json.dumps(value, ensure_ascii=False)
+            return describe_marker(dict(value, bpm=issue["bpm"]))
+        selected = self.decisions[i]
+        lines.insert(1, "› " + (selected + " · " + describe(selected) if selected else "←/→ choose a repair"))
+        lines += [f'{name} · {describe(name)}' for name in issue["options"]]
+        self.show("REPAIR", lines)
+
+    def repair_key(self, study, key):
+        i = self.issue_index
+        issues = self.review.issues
+        if key in ("up", "down"):
+            self.issue_index = (i + (1 if key == "down" else -1)) % len(issues)
+        elif key in ("left", "right"):
+            options = list(issues[i]["options"])
+            index = options.index(self.decisions[i]) if self.decisions[i] else (-1 if key == "right" else 0)
+            self.decisions[i] = options[(index + (1 if key == "right" else -1)) % len(options)]
+        elif key in ("\r", "\n"):
+            if None in self.decisions:
+                self.issue_index = self.decisions.index(None)
+                study.message = "Choose a repair with ←/→"
+            else:
+                choices = {}
+                for issue, choice in zip(issues, self.decisions, strict=True):
+                    choices.setdefault(issue["kind"], {})[issue["id"]] = choice
+                cursor = Fraction(str(study.player.at)).limit_denominator(1000000)
+                try:
+                    project = self.review.repair(choices)
+                except TimelineError as error:
+                    self.show_choices()
+                    self.output[0:0] = [json.dumps(e, ensure_ascii=False) for e in error.issues]
+                    return
+                result = compare_time(study.project, study.result, self.review.layer, project, cursor)
+                self.time_preview(study, *result)
+                return
+        else:
+            return
+        self.show_choices()
+
+    def time_preview(self, study, report, project, revised):
+        cursor = rational(report["cursor"])
         if report["issues"]:
-            self.show("CONFLICT", [f'{i["code"]} · {address(i["ref"])}' for i in report["issues"]])
+            details = [f'{i["code"]} · {address(i["ref"])}' for i in report["issues"]]
+            if self.review:
+                self.show_choices()
+                self.output[0:0] = details
+            else:
+                self.show("CONFLICT", details)
             return
-        if not report["markers"]:
+        if not report["markers"] and not self.review:
             study.message = "No marker changes"
             return
         candidate = copy.copy(study)
         candidate.project, candidate.bpm = project, project.clock
+        candidate.title = project.title
         candidate.load(revised)
         candidate.index = next((i for i,e in enumerate(candidate.events) if e["ref"] == study.current["ref"]), 0)
         candidate.review = None
@@ -200,13 +319,17 @@ class Panel:
         def times(key):
             return " → ".join(f'{float(rational(report[k][key])):.3f}s' for k in ("before", "after"))
         lines = [f'Cursor q={cursor} · {times("cursorSeconds")} · Score {times("scoreSeconds")}']
+        if self.review:
+            lines += [f'{issue["kind"]}.{issue["id"]} · {choice}'
+                      for issue,choice in zip(self.review.issues, self.decisions, strict=True)]
         for change in report["markers"]:
             a, b = map(describe_marker, (change["old"], change["new"]))
             lines.append(f'{change["id"]} · {a} → {b}')
         lines += [f'{len(report["affected"])} notes changed in value or timing', *report["affected"]]
         # Center both takes on the same passage even if a meter edit moved a tempo.
         changes = [c for c in report["markers"] if c["kind"] == "speeds"] or report["markers"]
-        anchor = min(rational(c[side]["at"]) for c in changes for side in ("old", "new") if c[side])
+        anchor = min((rational(c[side]["at"]) for c in changes for side in ("old", "new") if c[side]),
+                     default=cursor)
         limit = min(study.length, candidate.length)
         self.start = max(Fraction(0), min(anchor, limit)-2)
         self.stop = min(anchor+4, limit)
@@ -237,6 +360,16 @@ class Panel:
             study.message = "Cancelled"
         self.mode = self.candidate = self.revised = None
         self.output = []
+        if self.review and not commit:
+            self.show_choices()
+        else:
+            if self.review and self.review.reload:
+                study.undo.clear()
+                study.redo.clear()
+                study.marks.clear()
+                study.message = "Repaired session · history reset · :w save"
+            self.review = None
+            self.opening = False
 
     def audition(self, study, key=None):
         if key == " " and study.player.active:
@@ -266,7 +399,13 @@ class Panel:
             elif key in (" ", "a", "b"):
                 self.audition(study, key)
         elif key == "esc":
-            self.mode = None
+            if self.opening:
+                study.quit = True
+            self.mode = self.review = None
+        elif self.mode == "TIMELINE":
+            self.marker_key(study, key)
+        elif self.mode == "REPAIR":
+            self.repair_key(study, key)
         elif self.mode == "NIX":
             if key == "\x07":
                 try:

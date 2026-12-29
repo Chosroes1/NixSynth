@@ -35,8 +35,24 @@ let
       # Meter-driven arrangements may change length when the grid changes.
       span = if builtins.isFunction length then length grid else length;
       checkBounds = m: if less m.at span then [] else [ (issue "outside-score" m.id) ];
+      # Offer coordinates on the proposed grid even when no clock can be built.
+      # A suggestion can still collide or exceed the score. Recheck the whole draft.
+      checkTempo = t:
+        if !(t ? code) then checkBounds t
+        else if !(builtins.elem t.code [ "missing-beat" "outside-beat" ])
+          then [ (removeAttrs t [ "bpm" ]) ]
+        else let
+          inherit (t.position) bar;
+          beat = if t.code == "missing-beat" then builtins.length (grid.measure bar).beats
+                 else t.position.beat or 1;
+          option = position: { inherit position; at = grid.at position; };
+        in [ (t // {
+          kind = "tempos";
+          group = option { inherit bar beat; };
+          next = option { bar = bar + 1; };
+        }) ];
       badTimes = concatMap checkBounds signatures
-        ++ concatMap (t: if t ? code then [ (removeAttrs t [ "bpm" ]) ] else checkBounds t) located
+        ++ concatMap checkTempo located
         ++ duplicates "duplicate-tempo" (t: t.at) valid
         ++ (if valid == [] || (head valid).at != zero then [ { code = "missing-first-tempo"; } ] else []);
       issues = if malformed != [] then malformed else if badBars != [] then badBars else

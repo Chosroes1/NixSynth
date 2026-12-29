@@ -58,6 +58,14 @@ let
       { bar = 1; offset = 1; } { bar = 2; offset = -1; } { bar = 3; beat = 0; }
     ];
     missingBeat = code bad == "missing-beat" && (head (take bad).issues).id == "other";
+    suggestions = let i = head (take bad).issues;
+      in i.group == { position = { bar = 2; beat = 3; }; at = q 6; }
+        && i.next == { position.bar = 3; at = q 7; } && i.bpm == 104;
+    outsideGroup = let i = head (take (addTempo follow { bar = 2; beat = 2; offset = 1; })).issues;
+      in i.code == "outside-beat" && i.group.at == q 5;
+    review = let i = head (reopen revised fixed).issues;
+      in i.after == fixed.tempos.slow.after && i.expected == fixed.tempos.slow.before
+        && i.current == revised.tempos.slow;
     blocked = fails (save base bad) && fails (render bad) && fails ((take bad).clock.frame 44100 2);
     fix = (take (addTempo bad 6)).issues == [];
     invalidBpm = code (edit base follow "tempos" "slow" { position = 7; bpm = 0; }) == "invalid-tempo";

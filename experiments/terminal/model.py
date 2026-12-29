@@ -8,8 +8,8 @@ import subprocess
 
 from lab import address, beat, evaluate, read_edits
 from pluck import plan
-from project import Project, repair, update
-from timeline import bar_start, markers, position
+from project import Project, TimelineError, repair, update
+from timeline import markers, open_for_review, parse_position, position, review_reload
 from rules import editable_velocity, freeze_family, manual_base, without_rule
 from transport import Transport
 from panel import Panel
@@ -29,7 +29,7 @@ def track(e):
 class Study:
     def __init__(self, wide=False, session=None, silent=False, project=None, *, backend="mpv"):
         self.module = "../terminal/wide.nix" if wide else "session.nix"
-        self.project, layer = Project.open_session(project, session) if project else (None, [])
+        self.project, layer, pending = open_for_review(project, session) if project else (None, [], None)
         self.marks = set()
         self.panel = Panel()
         self.editor = None
@@ -63,6 +63,10 @@ class Study:
         self.follow = True
         self.reveal()
         self.show_pending()
+        if pending:
+            # Even discarding the last stale edit changes the saved session.
+            self.saved = None
+            self.panel.review_time(self, pending, opening=True)
 
     def load(self, data):
         result = data["after"]
@@ -96,7 +100,14 @@ class Study:
         if not self.project:
             raise ValueError("Reload requires --project")
         # Do not replace a usable view if source evaluation or validation fails.
-        fresh = Project(self.project.path, timing=self.project.timing)
+        try:
+            fresh = Project(self.project.path, timing=self.project.timing)
+        except TimelineError:
+            if not self.project.timing:
+                raise
+            review = review_reload(self.project.path, self.project.timing, self.layer, self.project)
+            self.panel.review_time(self, review)
+            return
         if fresh.id != self.project.id:
             raise ValueError("Project id changed")
         data = fresh.resolve(self.layer)
@@ -168,7 +179,7 @@ class Study:
         self.load(data)
         if project is not self.project:
             self.project = project
-            self.bpm = project.clock
+            self.title, self.bpm = project.title, project.clock
             self.player.bpm, self.player.graph = project.clock, project.mix
             self.player.length = float(self.length)
             self.player.at = min(self.player.at, float(self.length))
@@ -404,7 +415,9 @@ class Study:
                 self.player.play(self)
         elif op == "seek":
             if arg.startswith("bar ") and self.project:
-                q = bar_start(markers(self.project)["signatures"], int(arg[4:]))
+                _, q = parse_position(markers(self.project)["signatures"], arg.split())
+                if q is None:
+                    raise ValueError("Position outside beat group")
             elif arg.startswith("sec "):
                 q = position(self.bpm, Fraction(arg[4:]))
             else:
@@ -519,6 +532,12 @@ class Study:
                 self.message = "i to edit pick"
             elif kind == "cmd":
                 self.execute(value)
+            elif kind == "marker" and not self.result["issues"]:
+                row, ticks = value
+                if ticks:
+                    self.panel.move_marker(self, row, ticks)
+                else:
+                    self.panel.list_markers(self, row)
             elif kind == "seek":
                 self.seek(value)
         elif key == "m" and self.project:

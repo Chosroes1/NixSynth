@@ -25,6 +25,7 @@ def parse_args():
         commands.add_parser(command)
     timing = commands.add_parser("timeline", help="Inspect or preview a JSON marker patch")
     timing.add_argument("--draft", help="JSON file or - for stdin")
+    timing.add_argument("--repair", help="JSON choices for draft or session conflicts (file or -)")
     timing.add_argument("--cursor", type=parse_shift, default=parse_shift("0"))
     timing.add_argument("--save", type=Path)
     commands.add_parser("trace").add_argument("target")
@@ -139,7 +140,49 @@ def describe(study):
     return rows
 
 
+def timeline_command(args):
+    from timeline import MarkerReview, compare_time, markers, open_for_review
+    from lab import unique_fields
+
+    def read_json(path):
+        raw = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+        return json.loads(raw, object_pairs_hook=unique_fields)
+
+    if args.cursor < 0 or args.draft == args.repair == "-":
+        raise ValueError("Use a nonnegative cursor and at most one stdin input")
+    project, layer, review = open_for_review(args.project, args.session)
+    result = project.resolve(layer)["after"]
+    if review and args.draft:
+        raise TimelineError(review.issues)
+    if args.draft:
+        patch = read_json(args.draft)
+        try:
+            candidate = project.revise(patch)
+        except TimelineError as error:
+            review = MarkerReview(project, layer, patch, error.issues)
+    if review:
+        if not args.repair:
+            return dict(issues=review.issues), 1
+        candidate = review.repair(read_json(args.repair))
+        layer = review.layer
+    elif args.repair:
+        raise ValueError("No marker conflicts to repair")
+    elif not args.draft:
+        if args.save:
+            raise ValueError("--save requires --draft or --repair")
+        return dict(**markers(project), timing=project.timing, issues=result["issues"]), int(bool(result["issues"]))
+    report, _, _ = compare_time(project, result, layer, candidate, args.cursor)
+    if review:
+        report["timing"] = candidate.timing
+    if args.save and not report["issues"]:
+        candidate.save(args.save, layer)
+        report["saved"] = str(args.save)
+    return report, int(bool(report["issues"]))
+
+
 def dispatch(args):
+    if args.command == "timeline":
+        return timeline_command(args)
     project, layer = Project.open_session(args.project, args.session)
     study = project.resolve(layer)
     result = study["after"]
@@ -148,22 +191,6 @@ def dispatch(args):
     status = int(bool(result["issues"]))
     memberships = result.get("memberships", {})
     pending = [name for name, group in memberships.items() if group["pending"]]
-    if command == "timeline":
-        from timeline import markers, preview
-        from lab import unique_fields
-        if args.draft is None:
-            if args.save:
-                raise ValueError("--save requires --draft")
-            return dict(**markers(project), timing=project.timing, issues=result["issues"]), status
-        raw = sys.stdin.read() if args.draft == "-" else Path(args.draft).read_text(encoding="utf-8")
-        patch = json.loads(raw, object_pairs_hook=unique_fields)
-        if args.cursor < 0:
-            raise ValueError("Negative cursor")
-        report, candidate, revised = preview(project, result, layer, patch, args.cursor)
-        if args.save and not report["issues"]:
-            candidate.save(args.save, layer)
-            report["saved"] = str(args.save)
-        return report, int(bool(report["issues"]))
     if command == "members":
         return memberships, status
     if command == "inspect":

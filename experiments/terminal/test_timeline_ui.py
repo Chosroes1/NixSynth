@@ -125,3 +125,133 @@ class TimelineUITests(unittest.TestCase):
         self.assertEqual(t.panel.mode, "CONFLICT")
         self.assertIn("changed-snapshot", t.panel.output[0])
         self.assertIsNone(t.project.timing)
+
+    def test_choose_again_audition_and_undo_one_repair(self):
+        s = self.open(backend="sdl")
+        s.execute("tempo 60 at bar 2 beat 4 as slow")
+        s.action("\r")
+        old = s.edit_state()
+        s.execute("meter 3/4 at bar 2")
+        self.assertEqual(s.panel.mode,"REPAIR")
+        s.action("\r")
+        self.assertEqual(s.panel.mode,"REPAIR")
+        s.action("right")
+        s.action("\r")
+        self.assertIn("fixed", s.panel.output[1])
+        s.action("esc")
+        s.action("right")
+        s.action("\r")
+        self.assertIn("group", s.panel.output[1])
+        for key in ("a", "b"):
+            s.action(key)
+            samples, report = s.player.job.result(timeout=8)
+            version = s if key == "a" else s.panel.candidate
+            left, right = report["window"]
+            expected = render_project(version.result, version.bpm, version.project.mix)
+            np.testing.assert_array_equal(samples, expected[left:right])
+        s.action("esc")
+        self.assertEqual(s.edit_state(), old)
+        s.action("right")
+        s.action("\r")
+        self.assertIn("next", s.panel.output[1])
+        s.action("\r")
+        self.assertEqual(s.bpm.positions[-1], 7)
+        s.action("u")
+        self.assertEqual(s.edit_state(), old)
+        s.action("r")
+        self.assertEqual(s.project.timeline["speeds"][-1]["position"], {"bar":3})
+
+    def test_roll_marker_click_drag_and_binding(self):
+        from terminal_io import mouse_event
+        from fractions import Fraction
+        s = self.open()
+
+        def drag(name, steps):
+            screen = draw(s,112,30)
+            x, y = next(k for k,v in screen.hits.items() if v[0]=="marker" and v[1]["id"] == name)
+            for kind in ("down","drag","up"):
+                mouse_event(s, screen, (kind, x if kind=="down" else x+steps, y))
+            return screen.grid[2]
+
+        drag("slow",0)
+        self.assertIn("slow", s.panel.output[0])
+        s.action("f")
+        s.action("\r")
+        self.assertEqual(s.project.timeline["speeds"][-1]["position"], 8)
+        cols = drag("slow",4)
+        moved = 8+Fraction(round(4*s.span*12/cols),12)
+        self.assertEqual(s.panel.candidate.bpm.positions[-1], moved)
+        s.action("\r")
+        drag("slow",0)
+        s.action("g")
+        s.action("\r")
+        self.assertEqual(s.project.timeline["speeds"][-1]["position"]["bar"],3)
+        self.assertEqual(s.bpm.positions[-1], moved)
+        drag("slow",0)
+        s.action("-")
+        self.assertIn("59 BPM", s.panel.output[1])
+        s.action("esc")
+        drag("slow",0)
+        s.action("left")
+        self.assertEqual(s.panel.candidate.bpm.positions[-1], moved-Fraction(1,12))
+        s.action("esc")
+        s.execute("meter 3/4 at bar 2 as turn")
+        s.action("\r")
+        drag("turn", round(3*cols/s.span))
+        self.assertEqual(s.panel.candidate.project.timeline["signatures"][-1]["bar"],3)
+        s.action("esc")
+        self.assertEqual(s.project.timeline["signatures"][-1]["bar"],2)
+
+    def test_session_conflict_startup_and_reload(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/"song.nix"
+            path.write_text(f"import {SONG}")
+            s = self.open(path)
+            s.execute("tempo 90 at bar 3 as slow")
+            s.action("\r")
+            saved = s.save(Path(root))
+            path.write_text(f"""args: let p = import {SONG} args; in p // {{
+              timeline = p.timeline // {{ tempos = p.timeline.tempos // {{
+                slow = {{ position = 8; bpm = 80; }};
+              }}; }};
+            }}""")
+            original = s.project
+            s.execute("reload")
+            self.assertEqual(s.panel.mode,"REPAIR")
+            s.action("esc")
+            self.assertIs(s.project, original)
+            s.execute("reload")
+            for key in ("right","right","\r","\r"):
+                s.action(key)
+            self.assertFalse(s.undo)
+            self.assertEqual(s.project.timing["tempos"]["slow"]["before"]["bpm"],80)
+            t = self.open(path,session=saved)
+            self.assertEqual(t.panel.mode,"REPAIR")
+            for w,h in ((48,16),(80,24),(112,30)):
+                self.assertTrue(all(width(row)==w for row in draw(t,w,h).lines(False)))
+            for key in ("right","\r","esc","esc"):
+                t.action(key)
+            self.assertTrue(t.quit)
+            u = self.open(path,session=saved)
+            for key in ("right","\r","\r"):
+                u.action(key)
+            self.assertIsNone(u.project.timing)
+            self.assertEqual(u.project.timeline["speeds"][-1]["bpm"], 80)
+            self.assertIsNone(u.panel.mode)
+            u.execute("q")
+            self.assertFalse(u.quit)
+
+    def test_seek_group_and_review_shortened_group(self):
+        s = self.open(SONG.with_name("groups.nix"))
+        s.execute("seek bar 2 beat 2 offset 1/3")
+        self.assertAlmostEqual(s.player.at, 29/6)
+        with self.assertRaisesRegex(ValueError, "outside beat"):
+            s.execute("seek bar 2 beat 2 offset 1")
+        s.execute("tempo 90 at bar 2 beat 3 offset 1 as off")
+        s.action("\r")
+        s.execute("meter 7/8 3+2+2 at bar 2")
+        self.assertIn("outside-beat",s.panel.output[0])
+        for key in ("right","right","\r","\r"):
+            s.action(key)
+        self.assertEqual(s.bpm.positions[-1], 6)
+        self.assertEqual(s.project.timeline["speeds"][-1]["position"], dict(bar=2,beat=3))

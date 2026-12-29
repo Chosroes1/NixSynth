@@ -32,7 +32,8 @@ let
         let expected = data.${kind}.${id}.before;
             current = base.${kind}.${id} or null;
         in if expected == current then [] else
-          [ { code = "changed-marker"; inherit kind id expected current; } ]
+          [ { code = "changed-marker"; inherit kind id expected current;
+              inherit (data.${kind}.${id}) after; } ]
       ) (attrNames data.${kind})) kinds;
       apply = kind:
         let values = base.${kind} // mapAttrs (_: e: e.after) data.${kind};

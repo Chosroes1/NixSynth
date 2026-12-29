@@ -152,7 +152,8 @@ def scope(s, c, x, w, last):
 
 
 def roll(s, c, w, last):
-    top = 5
+    table = s.project.timeline if s.project else None
+    top = 6 if table else 5
     velocity = 4 if last >= 20 else 0
     bottom = last-1-velocity
     cols = w-9
@@ -173,38 +174,37 @@ def roll(s, c, w, last):
             c.put(2, y, f"{pitch(key):>4}", GOLD if key == s.note["pitch"] else FAINT)
     for x in range(cols):
         c.hits[7+x, 4] = ("seek", s.start+x*s.span/cols)
-    table = s.project.timeline if s.project else None
     if table:
         rows = table["signatures"]
         # Sample visible cells only. Very fine meters must not expand the whole score.
         previous_group = None
-        labels = []
+        c.put(2, 4, "BAR", FAINT)
+        c.put(2, 5, "BPM", GOLD)
+        by_bar = {r["bar"]:r for r in rows}
+        edge = 7
         for col in range(cols):
             q = Fraction(str(s.start + (col+1)*s.span/cols))
             row, bar, group = locate(rows, q)
             if previous_group == (bar, group):
                 continue
-            major = not previous_group or previous_group[0] != bar
             previous_group = bar, group
             at = bar_start(rows, bar) + Fraction(4*sum(row["groups"][:group-1]), row["denominator"])
             x = pos(at)
             if not 7 <= x < w-2:
                 continue
             for y in range(top, bottom+1):
-                c.put(x, y, "│" if major and group == 1 else "·", GRID)
-            if group == 1:
-                labels.append((x, f"{bar}·{row['numerator']}/{row['denominator']}", FAINT))
-        for r in table["speeds"]:
-            x = pos(rational(r["at"]))
-            if 7 <= x < w-2:
-                labels.append((x, f"♩{rational(r['bpm'])}", GOLD))
-        edge = 7
-        for x in sorted({x for x, _, _ in labels}):
-            here = [(t, color) for col, t, color in labels if col == x]
-            label = " ".join(t for t, _ in here)
-            if x >= edge:
-                c.put(x+1, 4, label[:w-3-x], here[-1][1])
+                c.put(x, y, "│" if group == 1 else "·", GRID)
+            if group == 1 and (x >= edge or bar in by_bar):
+                hit = ("marker", by_bar[bar]) if bar in by_bar else None
+                label = f"{bar}·{row['numerator']}/{row['denominator']}"
+                c.put(x+1, 4, label[:w-3-x], SKY if hit else FAINT, hit)
                 edge = x+len(label)+2
+        speeds = [(pos(rational(r["at"])), r) for r in table["speeds"]]
+        for i, (x, row) in enumerate(speeds):
+            if 7 <= x < w-2:
+                end = min(w-2, speeds[i+1][0] if i+1 < len(speeds) else w-2)
+                label = f"♩{rational(row['bpm'])} {row['id']}"
+                c.put(x, 5, label[:max(0, end-x)], GOLD, ("marker", row))
     else:
         for b in range(int(s.start), int(s.start+s.span)+1):
             x = pos(b)
@@ -337,7 +337,7 @@ HELP = [
     "u undo · r redo · :w save · :q quit",
     ":wq save+quit · :q! discard · Ctrl-S/Q",
     "Space play/pause · 0 stop · L loop",
-    ":timeline · :meter 3/4 at bar 2",
+    ":timeline ↑↓ select  ←→ move  f/g bind",
     ":tempo 90 at bar 3 · :seek sec 4",
     ":seek 17/2 · :mute · :solo · 4 tracks",
     "+ - zoom · v V pitch scale · , . pan",
@@ -432,6 +432,10 @@ def panel_view(s, c):
             y += 1
         c.put(1, y, "─"*(w-2), GRID)
         y += 1
+    elif panel.mode == "REPAIR":
+        hint = "↑↓ issue  ←→ choice  Enter preview  Esc " + ("quit" if panel.opening else "back")
+    elif panel.mode == "TIMELINE":
+        hint = "↑↓ select  ←→ move  Enter seek  Esc close"
     elif panel.mode == "PREVIEW":
         hint = "a/b clip  Space pause  Enter apply  Esc back"
     lines = panel.output or ["selected.pitch · map (n: n.pitch) selection",

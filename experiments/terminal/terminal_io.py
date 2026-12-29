@@ -73,6 +73,8 @@ def mouse_event(s, c, key):
         s.drag = None
         if c.divider is not None and abs(x-c.divider) <= 1 and 2 <= y <= c.h-3:
             s.drag = ("divider",x,y,s.start,s.center)
+        elif hit and hit[0] == "marker" and not s.draft and not s.result["issues"]:
+            s.drag = ("marker", x, y, s.start, hit[1])
         elif inside and s.draft and hit == ("event",s.index):
             s.drag = ("note",x,y,s.start,s.center)
         elif inside and not hit:
@@ -87,6 +89,27 @@ def mouse_event(s, c, key):
         s.drag = None
     if mode == "divider":
         s.split = min(.65,max(.2,(c.w-x-1)/c.w))
+    elif c.grid and mode == "marker" and not s.draft:
+        from fractions import Fraction
+        from tempo_map import rational
+        from timeline import bar_start, locate
+        row = center
+        delta = Fraction(str((x-x0)*s.span/cols))
+        if "bpm" in row:
+            steps = round(delta*12)
+            label = f"q={rational(row['at']) + Fraction(steps, 12)}"
+        else:
+            rows = s.project.timeline["signatures"]
+            q = max(0, rational(row["at"]) + delta)
+            _, bar, _ = locate(rows, q)
+            if 2*q >= bar_start(rows, bar) + bar_start(rows, bar+1):
+                bar += 1
+            steps = bar - row["bar"]
+            label = f"bar {bar}"
+        if kind == "up":
+            s.action(("marker", (row, steps)))
+        else:
+            s.message = f"{row['id']} → {label} · release to preview"
     elif c.grid and mode == "pan":
         s.follow = False
         s.pan(start - (x-x0)*s.span/cols)

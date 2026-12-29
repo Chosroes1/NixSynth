@@ -90,6 +90,10 @@ class Transport:
         # Repeating a take reuses one final PCM mix, even after a new evaluation.
         key = frozenset(active), window
         reused = self.cache is not None and self.cache[1] == tracks and self.last_mix[0] == key
+        # A repaired reload can add or remove a bus graph between A and B.
+        if bool(graph) != bool(self.mixdown):
+            self.mixdown = Mixdown(graph) if graph else None
+            reused = False
         if self.mixdown:
             self.mixdown.graph = graph
             full = self.mixdown.update(result, clock, names, tracks, key[0])

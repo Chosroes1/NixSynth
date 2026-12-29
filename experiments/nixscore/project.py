@@ -132,7 +132,9 @@ class Project:
         if timing is not None:
             request.update(timing=timing)
         if patch is not None:
-            request.update(patch=patch, previous=previous)
+            request.update(patch=patch)
+        if previous is not None:
+            request.update(previous=previous)
         raw = evaluate("open.nix", request)
         if raw.get("issues"):
             raise TimelineError(raw["issues"])
@@ -191,16 +193,21 @@ class Project:
             raise ValueError("Expected a nonempty timeline patch")
         return Project(self.path, timing=self.timing, patch=patch, previous=self.snapshot)
 
-    @classmethod
-    def open_session(cls, project, path):
-        if path is None:
-            return cls(project), []
+    @staticmethod
+    def session_data(path):
         data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
         timing = None
         if isinstance(data, dict) and data.get("format") == TIMED_FORMAT:
             if set(data) != {"format", "project", "changes", "timing"} or not isinstance(data["timing"], dict):
                 raise ValueError("Invalid timeline session")
             timing = data["timing"]
+        return data, timing
+
+    @classmethod
+    def open_session(cls, project, path):
+        if path is None:
+            return cls(project), []
+        data, timing = cls.session_data(path)
         instance = cls(project, timing=timing)
         return instance, instance._read(data)
 

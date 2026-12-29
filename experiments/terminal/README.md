@@ -97,7 +97,11 @@ python -B experiments/terminal/studio.py --project experiments/nixscore/examples
 
 | 操作 | 命令 |
 | --- | --- |
-| 查看标记名称和绑定 | `:timeline` |
+| 选择时间标记 | 点击 BAR 行的蓝色拍号或 BPM 行的速度，或在 `:timeline` 中按 ↑ ↓，Enter 定位 |
+| 移动标记 | 鼠标拖动或列表中按 ← →，拍号每步一小节，速度每步 1/12 个四分音符 |
+| 调整速度或绑定 | 列表中选中速度标记，`+`、`-` 调 BPM，`f` 固定 q，`g` 跟随拍组 |
+| 拍组内变速与定位 | `:tempo 90 at bar 3 beat 2 offset 1/2 as slow`、`:seek bar 3 beat 2 offset 1/2` |
+| 修复标记 | REPAIR 中 ↑ ↓ 切换冲突，← → 选择，Enter 预览，Esc 取消。详见[修复选项](../../docs/manual/timeline.md#修复标记冲突) |
 | 定位 | `:seek 17/2`、`:seek bar 3`、`:seek sec 4.5` |
 | 调整起始速度或增加变速点 | `:tempo 110`、`:tempo 90 at bar 3` |
 | 固定具名变速点的位置 | `:tempo 90 at q 8 as slow` |

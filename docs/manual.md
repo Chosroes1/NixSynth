@@ -105,7 +105,7 @@ python -B "$studio" --project "$project"
 | --- | --- |
 | 播放或暂停、停止并归零、切换循环 | 空格、`0`、`L` |
 | 定位到拍位、小节或秒 | `:seek 17/2`、`:seek bar 3`、`:seek sec 4.5`，拍位从 0 开始，小节从 1 开始 |
-| [查看时间轴、试改拍号与速度](manual/timeline.md) | `:timeline`、`:meter 3/4 at bar 2`、`:tempo 90 at bar 3` |
+| [拖动时间标记、试改拍号与速度、修复冲突](manual/timeline.md) | `:timeline`、`:meter 3/4 at bar 2`、`:tempo 90 at bar 3` |
 | 卷帘、事件表、来源树、轨道 | `1`、`2`、`3`、`4` |
 | 选音、切轨、切换同源实例 | ← →、↑ ↓、`[` 和 `]` |
 | 缩放、平移 | 滚轮或 `+` / `-`，拖动网格空白处 |

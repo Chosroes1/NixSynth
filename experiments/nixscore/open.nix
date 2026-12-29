@@ -53,7 +53,9 @@ let
    else if snapshot != request.snapshot then throw "Project changed on disk. Reload before changing rule inputs"
    else map manualValue request.inputs;
   args = if builtins.isString request then {} else request;
-  prior = load (removeAttrs args [ "patch" "previous" ]);
+  # Reopening a stale overlay for repair checks the unedited source. Ordinary
+  # drafts check the current source plus its already accepted marker edits.
+  prior = load (if args ? patch then removeAttrs args [ "patch" "previous" ] else {});
 in if args ? previous && prior ? issues then prior
    else if args ? previous && prior.snapshot != args.previous
    then throw "Project changed on disk. Reload before changing the timeline"
