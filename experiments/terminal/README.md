@@ -103,7 +103,8 @@ python -B experiments/terminal/studio.py --project experiments/nixscore/examples
 | 操作 | 命令 |
 | --- | --- |
 | 选择时间标记 | 点击 BAR 行的蓝色拍号或 BPM 行的速度，或在 `:timeline` 中按 ↑ ↓，Enter 定位 |
-| 移动标记 | 鼠标拖动或列表中按 ← →，拍号每步一小节，速度每步 1/12 个四分音符 |
+| 移动标记 | 鼠标拖动或列表中按 ← →，按小节绑定的拍号每步一小节，固定 q 的拍号与速度每步 1/12 个四分音符，弱起固定在开头 |
+| 渐快与渐慢 | 先放终点，再用 `:tempo 120 at bar 2 ramp q` 让 BPM 按拍变化，换成 `ramp seconds` 则按秒变化。`ramp step` 取消渐变。列表中选中速度标记按 `c` 切换，顶栏显示瞬时 BPM |
 | 调整速度或绑定 | 列表中选中速度标记，`+`、`-` 调 BPM，`f` 固定 q，`g` 跟随拍组 |
 | 拍组内变速与定位 | `:tempo 90 at bar 3 beat 2 offset 1/2 as slow`、`:seek bar 3 beat 2 offset 1/2` |
 | 修复标记 | REPAIR 中 ↑ ↓ 切换冲突，← → 选择，Enter 预览，Esc 取消。详见[修复选项](../../docs/manual/timeline.md#修复标记冲突) |

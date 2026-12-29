@@ -62,19 +62,24 @@ class Delay:
 
 
 class Automation:
-    """Resolve beat positions once, evaluate each block on the absolute timeline."""
+    """Anchor each knot, then interpolate between the resolved absolute frames."""
     def __init__(self, name, lane, bpm):
         points = lane.get("points")
         valid_clock = isinstance(bpm, TempoMap) or (type(bpm) is int and bpm > 0)
-        if (not valid_clock or set(lane) != {"mode","points"}
-                or lane["mode"] not in ("linear","hold") or not isinstance(points,list)
+        axes = ("q", "seconds")
+        anchor = lane.get("anchor", "q")
+        interpolate = lane.get("interpolate", "seconds")
+        if (not valid_clock or set(lane) - {"mode", "points", "anchor", "interpolate"}
+                or anchor not in axes or interpolate not in axes
+                or lane.get("mode") not in ("linear","hold") or not isinstance(points,list)
                 or not 1 <= len(points) <= 4096):
             raise ValueError(f"Invalid automation at {name}")
         self.mode = lane["mode"]
         frames, values = [], []
         for i, point in enumerate(points):
             error = f"Invalid automation point {i+1} at {name}"
-            if not isinstance(point,dict) or set(point) != {"at","value"}:
+            if (not isinstance(point, dict) or set(point) - {"at", "value", "anchor"}
+                    or not {"at", "value"} <= point.keys() or point.get("anchor", anchor) not in axes):
                 raise ValueError(error)
             at, value = point["at"], point["value"]
             if (not isinstance(at,dict) or set(at) != {"num","den"}
@@ -82,19 +87,31 @@ class Automation:
                     or at["num"] < 0 or at["den"] <= 0
                     or type(value) not in (int,float) or not 0 <= value <= 16):
                 raise ValueError(error)
-            pos = frame(beats(at), bpm)
+            pos = (frame(beats(at), bpm) if point.get("anchor", anchor) == "q"
+                   else round(beats(at) * RATE))
             if pos > 2**53 or (frames and pos <= frames[-1]):
                 raise ValueError(error + ": expected distinct increasing frames")
             frames.append(pos)
             values.append(value)
         self.frames = np.array(frames, dtype=np.int64)
         self.values = np.array(values, dtype=np.float64)
+        # Constant BPM makes both domains affine in frame number. Keep the
+        # legacy interpolation for that case, and for all unannotated lanes.
+        self.clock = (bpm if self.mode == "linear" and interpolate == "q"
+                      and isinstance(bpm, TempoMap) and len(set(bpm.periods)) > 1 else None)
+        if self.clock:
+            self.knots = self.clock.positions_at_frames(self.frames, RATE)
+            if np.any(np.diff(self.knots) <= 0):
+                raise ValueError(f"Indistinguishable automation positions at {name}")
 
     def samples(self, start, count):
         positions = np.arange(start, start+count)
         if self.mode == "hold":
             index = np.searchsorted(self.frames, positions, side="right")-1
             values = self.values[np.maximum(0,index)]
+        elif self.clock:
+            q = self.clock.positions_at_frames(positions, RATE)
+            values = np.interp(q, self.knots, self.values)
         else:
             values = np.interp(positions, self.frames, self.values)
         return values.astype(np.float32)[:,None]

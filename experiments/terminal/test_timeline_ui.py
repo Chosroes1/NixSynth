@@ -21,6 +21,27 @@ class TimelineUITests(unittest.TestCase):
         self.addCleanup(lambda: s.player.close())
         return s
 
+    def test_pickup_cut_and_partial_bar_navigation(self):
+        s = self.open(SONG.with_name("accents.nix"))
+        s.execute("seek bar 0")
+        self.assertIn("0.4  4/4", "\n".join(draw(s, 112, 30).lines(False)))
+        s.execute("seek bar 3")
+        self.assertEqual(s.player.at, 5.5)
+        s.execute("meter 6/8 3+3 at bar 3 short 1 as brief")
+        s.action("\r")
+        s.execute("seek bar 4")
+        self.assertEqual(s.player.at, 6.5)
+        s.action("u")
+        s.execute("seek bar 4")
+        self.assertEqual(s.player.at, 7)
+        s.execute("timeline")
+        s.action("down")
+        s.action("right")
+        row = s.panel.candidate.project.timeline["signatures"][1]
+        self.assertEqual(row["q"], dict(num=31, den=12))
+        self.assertEqual(row["at"], row["q"])
+        s.action("esc")
+
     def test_preview_commit_undo_redo_and_session(self):
         s = self.open(backend="sdl")
         s.execute("seek bar 3")
@@ -65,6 +86,62 @@ class TimelineUITests(unittest.TestCase):
             opened.execute("reload")
             self.assertEqual(opened.bpm, s.bpm)
             self.assertEqual(opened.result, s.result)
+
+    def test_ramp_commands_cursor_cycle_and_repair(self):
+        s = self.open(SONG.with_name("curves.nix"))
+        def screen():
+            return "\n".join(draw(s, 132, 30).lines(False))
+        s.execute("seek 6")
+        self.assertIn("90 BPM", screen())
+        s.execute("seek 9")
+        self.assertIn("84.853 BPM", screen())
+        s.execute("seek 8")
+        self.assertIn("60 BPM", screen())
+        s.execute("seek sec 3")
+        self.assertAlmostEqual(s.player.at, 4+8*(1-np.exp(-.25)))
+        s.execute("tempo 120 at bar 2 ramp seconds as fall")
+        self.assertEqual(s.panel.candidate.bpm.ramps[1].axis, "seconds")
+        s.action("\r")
+        s.execute("seek 6")
+        self.assertIn("94.868 BPM", screen())
+        s.action("u")
+        self.assertEqual(s.bpm.ramps[1].axis, "q")
+        s.action("r")
+        s.execute("timeline")
+        for key in ("down", "down", "c"):
+            s.action(key)
+        self.assertIsNone(s.panel.candidate.bpm.ramps[1])
+        s.action("esc")
+        s.execute("tempo 120 at bar 2 ramp step")
+        self.assertIsNone(s.panel.candidate.bpm.ramps[1])
+        s.action("esc")
+        s.execute("tempo drop land")
+        self.assertEqual(s.panel.mode, "REPAIR")
+        self.assertIn("missing-ramp-end", s.panel.output[0])
+        for key in ("right", "\r", "\r"):
+            s.action(key)
+        self.assertIsNone(s.bpm.ramps[-1])
+        self.assertEqual(s.bpm.positions[-1], 8)
+        with tempfile.TemporaryDirectory() as root:
+            saved = s.save(Path(root))
+            opened = self.open(SONG.with_name("curves.nix"), session=saved)
+            self.assertEqual(opened.bpm, s.bpm)
+        with self.assertRaisesRegex(ValueError, "Expected ramp"):
+            s.execute("tempo 120 ramp unsupported")
+
+    def test_ramp_preview_window_matches_each_full_mix(self):
+        s = self.open(SONG.with_name("curves.nix"), backend="sdl")
+        s.execute("tempo 120 at bar 2 ramp seconds")
+        for key in ("a", "b"):
+            s.action(key)
+            audio, report = s.player.job.result(timeout=8)
+            current = s if key == "a" else s.panel.candidate
+            full = render_project(current.result, current.bpm, current.project.mix)
+            left, right = report["window"]
+            self.assertEqual(left, RATE)
+            self.assertEqual(right, round(current.bpm.seconds(8)*RATE))
+            np.testing.assert_array_equal(audio, full[left:right])
+        s.action("esc")
 
     def test_binding_only_and_invalid_edits(self):
         s = self.open()

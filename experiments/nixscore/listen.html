@@ -77,13 +77,19 @@ const edit = events.find(e => e.edit);
 // The score drawing follows take B. Audio and its difference share elapsed time.
 function scoreAt(t) {
   if (!data.clock) return t / seconds;
-  const [at, start, period] = data.clock.findLast(r => r[1] <= t);
-  return at + (t-start)/period;
+  const [at, start, period, axis, k] = data.clock.findLast(r => r[1] <= t);
+  const dt = t-start;
+  if (axis === "q") return at + 60/period * Math.expm1(k*dt/60)/k;
+  if (axis === "seconds") return at + dt * (1/period + k*dt/120);
+  return at + dt/period;
 }
 function timeAt(at) {
   if (!data.clock) return at * seconds;
-  const [q0, start, period] = data.clock.findLast(r => r[0] <= at);
-  return start + (at-q0)*period;
+  const [q0, start, period, axis, k] = data.clock.findLast(r => r[0] <= at);
+  const x = at-q0, a = 60/period;
+  if (axis === "q") return start + 60 * Math.log1p(k*x/a)/k;
+  if (axis === "seconds") return start + 120*x/(a + Math.sqrt(a*a + 120*k*x));
+  return start + x*period;
 }
 /*__PLOT__*/const line=rect(0,0,2,228,"#f6f5e9");
 let ctx, buffers, gains, animation, sources=[], start=0, offset=from, mode=1, loop=true, busy=false;

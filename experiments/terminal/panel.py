@@ -13,7 +13,7 @@ from pluck import frame
 from project import TimelineError
 from tempo_map import rational
 from timeline import (MarkerReview, compare_time, coordinate, describe_marker, exact, markers,
-                      parse_patch, preview as preview_time)
+                      parse_patch, preview as preview_time, tempo_definition)
 
 
 def brief(value):
@@ -178,7 +178,8 @@ class Panel:
         # Keep the selected row and controls visible even on a narrow screen.
         self.show("TIMELINE", ["› " + lines[self.row],
                   "←/→ move · Enter seek · tempo +/- BPM",
-                  "f fixed q · g follow group · ↑/↓ select", "",
+                  "f fixed q · g follow group · ↑/↓ select",
+                  "c tempo curve · step → q → seconds", "",
                   *lines, "", ":meter 7/8 2+2+3 at bar 2",
                   ":tempo 90 at bar 3 beat 2 offset 1/2 as slow",
                   ":tempo drop NAME · :meter drop NAME"])
@@ -193,10 +194,14 @@ class Panel:
             study.seek(float(rational(row["at"])))
         elif key in ("left", "right"):
             self.move_marker(study, row, 1 if key == "right" else -1)
-        elif "bpm" in row and key in ("+", "-", "f", "g"):
-            change = dict(position=row["position"], bpm=row["bpm"])
+        elif "bpm" in row and key in ("+", "-", "f", "g", "c"):
+            change = tempo_definition(row)
             q = rational(row["at"])
-            if key in ("+", "-"):
+            if key == "c":
+                axis = {None: "q", "q": "seconds", "seconds": None}[change.pop("ramp", None)]
+                if axis:
+                    change["ramp"] = axis
+            elif key in ("+", "-"):
                 change["bpm"] = exact(rational(row["bpm"]) + (1 if key == "+" else -1))
             else:
                 change["position"] = exact(q) if key == "f" else coordinate(markers(study.project)["signatures"], q)
@@ -212,10 +217,18 @@ class Panel:
                 pos = coordinate(markers(study.project)["signatures"], q)
             else:
                 pos = exact(q)
-            patch = {"tempos": {row["id"]: dict(position=pos, bpm=row["bpm"])}}
+            patch = {"tempos": {row["id"]: dict(tempo_definition(row), position=pos)}}
         else:
-            patch = {"meters": {row["id"]: dict(bar=row["bar"]+steps, groups=row["groups"],
-                                                denominator=row["denominator"])}}
+            change = dict(groups=row.get("grouping", row["groups"]), denominator=row["denominator"])
+            if "pickup" in row:
+                raise ValueError("A pickup must stay at bar 0")
+            if "short" in row:
+                change["short"] = row["short"]
+            if "q" in row:
+                change["q"] = exact(rational(row["at"]) + Fraction(steps, 12))
+            else:
+                change["bar"] = row["bar"] + steps
+            patch = {"meters": {row["id"]: change}}
         self.time_patch(study, patch)
 
     def time_command(self, study, op, arg):
@@ -257,7 +270,8 @@ class Panel:
             value = issue["options"][choice]
             if issue["code"] == "changed-marker":
                 return json.dumps(value, ensure_ascii=False)
-            return describe_marker(dict(value, bpm=issue["bpm"]))
+            return describe_marker(dict(tempo_definition(issue), **value) if choice != "step"
+                                   else dict(value, bpm=issue["bpm"]))
         selected = self.decisions[i]
         lines.insert(1, "› " + (selected + " · " + describe(selected) if selected else "←/→ choose a repair"))
         lines += [f'{name} · {describe(name)}' for name in issue["options"]]

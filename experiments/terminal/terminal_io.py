@@ -95,7 +95,7 @@ def mouse_event(s, c, key):
         from timeline import bar_start, locate
         row = center
         delta = Fraction(str((x-x0)*s.span/cols))
-        if "bpm" in row:
+        if "bpm" in row or "q" in row:
             steps = round(delta*12)
             label = f"q={rational(row['at']) + Fraction(steps, 12)}"
         else:

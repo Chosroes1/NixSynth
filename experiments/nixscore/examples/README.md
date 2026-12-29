@@ -12,7 +12,9 @@
 | --- | --- |
 | Brook | [独奏](tutorial/solo.nix)、[三轨](tutorial/arrangement.nix)、[混音](tutorial/mix.nix)，配合写谱与音色教程 |
 | Sketch | [三遍乐句](sketch.nix)，练习局部编辑。[Glass](glass.nix)、[Prism](prism.nix)、[Porcelain](porcelain.nix) 用同一份谱展示不同乐器和效果。[时间实验](../../../docs/experiments/009-timeline.md)延长一个音，比较换拍和变速。可在终端打开[时间轴工程](timeline/project.nix) |
+| Sketch · Curves | [速度与自动化工程](timeline/curves.nix)，比较按拍和按秒的速度渐变、控制点和插值，见[实验记录](../../../docs/experiments/013-curves.md) |
 | Group Pulses | [四小节节奏](timeline/groups.nix)，修改 7/8 的分组时重新生成音符，见[时间轴手册](../../../docs/manual/timeline.md) |
+| Cut and Count | [节奏工程](timeline/accents.nix)，用弱起、短小节、固定换拍点和嵌套分组生成重音，见[实验记录](../../../docs/experiments/013-meter.md) |
 | Estuary | [八轨编排](estuary/song.nix)、[Enamel 版本](estuary/production.nix)、[Swing 原谱与反馈](onset/original.nix)、[Swing 版本](onset/estuary.nix)，用于多轨试听、[起音对照](../../../docs/experiments/008-onset.md)和缓存验证 |
 | Swing · Reopen | [两个音的工程](onset/pair.nix)，试验[保持时长、锁定松键与改谱重开](../../../docs/experiments/012-nixscore-plan.md) |
 | Lanterns | [双声部练习](piece.nix)，用于早期编辑与拨弦实验 |

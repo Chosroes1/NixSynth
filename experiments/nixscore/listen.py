@@ -38,6 +38,9 @@ def write_page(directory, study, stats, *, project=True, targets=None, action=No
             clock = clock_for(study)
             data["clock"] = [[float(q), float(t), float(p)] for q,t,p in zip(
                 clock.positions, clock.times, clock.periods, strict=True)]
+            for row, ramp in zip(data["clock"], clock.ramps, strict=True):
+                if ramp:
+                    row.extend([ramp.axis, ramp.slope])
             data["signatures"] = study["timeline"]["signatures"]
             if "beforeTimeline" in study:
                 data["fields"].append("timeline")

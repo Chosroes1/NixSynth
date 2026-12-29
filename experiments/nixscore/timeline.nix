@@ -4,7 +4,7 @@ let
   inherit (builtins) attrNames attrValues concatMap filter groupBy head
     isAttrs isString length map sort toJSON;
   inherit (import ./time.nix) positive normalize multiply fraction less zero;
-  inherit (import ./meter.nix) validMeter create;
+  inherit (import ./meter.nix) validMeter create plan build;
   meter = create;
   period = bpm:
     let q = normalize bpm;
@@ -20,16 +20,12 @@ let
       invalid = xs: pred: code: concatMap (key:
         if key != "" && pred xs.${key} then [] else [ (issue code key) ]) (attrNames xs);
       malformed = invalid meters validMeter "invalid-meter"
-        ++ invalid tempos (t: isAttrs t && attrNames t == [ "bpm" "position" ]
-          && positive t.bpm) "invalid-tempo";
-      ordered = sort (a: b: a.bar < b.bar) (named meters);
-      badBars = duplicates "duplicate-meter" (x: x.bar) ordered
-        ++ (if ordered == [] || (head ordered).bar != 1 then [ { code = "missing-first-meter"; } ] else []);
-      grid = meter (map (m: removeAttrs m [ "id" ]) ordered);
-      signatures = map (m: m // {
-        at = (grid.measure m.bar).start;
-        numerator = (grid.measure m.bar).numerator;
-      }) ordered;
+        ++ invalid tempos (t: isAttrs t && positive (t.bpm or null)
+          && (attrNames t == [ "bpm" "position" ] ||
+              attrNames t == [ "bpm" "position" "ramp" ] && builtins.elem t.ramp [ "q" "seconds" ])) "invalid-tempo";
+      planned = plan (named meters);
+      grid = build planned.sections;
+      inherit (grid) signatures;
       located = map (t: t // (grid.resolve t.position)) (named tempos);
       valid = sort (a: b: less a.at b.at) (filter (t: t ? at) located);
       # Meter-driven arrangements may change length when the grid changes.
@@ -43,19 +39,25 @@ let
           then [ (removeAttrs t [ "bpm" ]) ]
         else let
           inherit (t.position) bar;
-          beat = if t.code == "missing-beat" then builtins.length (grid.measure bar).beats
-                 else t.position.beat or 1;
+          groups = (grid.measure bar).beats;
+          requested = t.position.beat or (head groups).beat;
+          beat = if requested < (head groups).beat then (head groups).beat
+                 else if t.code == "missing-beat" then (builtins.elemAt groups (builtins.length groups - 1)).beat
+                 else requested;
           option = position: { inherit position; at = grid.at position; };
         in [ (t // {
           kind = "tempos";
           group = option { inherit bar beat; };
           next = option { bar = bar + 1; };
         }) ];
+      last = builtins.elemAt valid (builtins.length valid - 1);
       badTimes = concatMap checkBounds signatures
         ++ concatMap checkTempo located
         ++ duplicates "duplicate-tempo" (t: t.at) valid
+        ++ (if valid != [] && last ? ramp && builtins.length valid == builtins.length located
+            then [ (last // { code = "missing-ramp-end"; kind = "tempos"; }) ] else [])
         ++ (if valid == [] || (head valid).at != zero then [ { code = "missing-first-tempo"; } ] else []);
-      issues = if malformed != [] then malformed else if badBars != [] then badBars else
+      issues = if malformed != [] then malformed else if planned.issues != [] then planned.issues else
         assert positive span; badTimes;
       speeds = map (t: t // { tempo = period t.bpm; }) valid;
       ready = x: if issues == [] then x else throw "Unresolved timeline: ${toJSON issues}";

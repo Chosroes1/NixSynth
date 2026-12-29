@@ -153,7 +153,7 @@ def describe(study):
 
 
 def timeline_command(args):
-    from timeline import MarkerReview, compare_time, markers, open_for_review
+    from timeline import MarkerReview, compare_time, cursor_timing, exact, markers, open_for_review
     from lab import unique_fields
 
     def read_json(path):
@@ -182,7 +182,8 @@ def timeline_command(args):
     elif not args.draft:
         if args.save:
             raise ValueError("--save requires --draft or --repair")
-        return dict(**markers(project), timing=project.timing, issues=result["issues"]), int(bool(result["issues"]))
+        return dict(**markers(project), timing=project.timing, issues=result["issues"],
+                    cursor=exact(args.cursor), **cursor_timing(project.clock, args.cursor)), int(bool(result["issues"]))
     report, _, _ = compare_time(project, result, layer, candidate, args.cursor)
     if review:
         report["timing"] = candidate.timing

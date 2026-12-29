@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nixscore"))
 from lab import address, beat, display
 from pluck import RATE, bounds, synthesize
 from model import Study, family
-from timeline import bar_start, locate, seconds
+from timeline import bar_start, group_start, locate, seconds
 from tempo_map import rational
 from panel import path_values
 from rules import editable_velocity, manual_first
@@ -192,13 +192,14 @@ def roll(s, c, w, last):
             if previous_group == (bar, group):
                 continue
             previous_group = bar, group
-            at = bar_start(rows, bar) + Fraction(4*sum(row["groups"][:group-1]), row["denominator"])
+            at = max(0, group_start(rows, row, bar, group))
+            downbeat = at == bar_start(rows, bar)
             x = pos(at)
             if not 7 <= x < w-2:
                 continue
             for y in range(top, bottom+1):
-                c.put(x, y, "│" if group == 1 else "·", GRID)
-            if group == 1 and (x >= edge or bar in by_bar):
+                c.put(x, y, "│" if downbeat else "·", GRID)
+            if downbeat and (x >= edge or bar in by_bar):
                 hit = ("marker", by_bar[bar]) if bar in by_bar else None
                 label = f"{bar}·{row['numerator']}/{row['denominator']}"
                 c.put(x+1, 4, label[:w-3-x], SKY if hit else FAINT, hit)
@@ -497,9 +498,10 @@ def draw(s,w,h):
     if s.project and s.project.timeline:
         q = Fraction(str(p.at)).limit_denominator(1000000)
         row, bar, group = locate(s.project.timeline["signatures"], q)
-        speed = next(r for r in reversed(s.project.timeline["speeds"]) if rational(r["at"]) <= q)
+        speed = s.bpm.bpm_at(q)
+        shown = f"{float(speed):.3f}".rstrip("0").rstrip(".")
         status = (f'{bar}.{group}  {row["numerator"]}/{row["denominator"]}  '
-                  f'{rational(speed["bpm"])} BPM  q={p.at:.2f}  {float(seconds(s.bpm, q)):.3f}s')
+                  f'{shown} BPM  q={p.at:.2f}  {float(seconds(s.bpm, q)):.3f}s')
         if p.at > float(s.length):
             status = f"Tail +{p.at-float(s.length):.2f}  " + status
         c.put(22, 1, status[:w-23], INK)

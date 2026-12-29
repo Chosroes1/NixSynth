@@ -136,7 +136,13 @@ if (data.signatures) {
     const end = rows[i+1] ? q(rows[i+1].at) : beats;
     const bar = row.numerator * 4 / row.denominator;
     const step = bar * Math.max(1, Math.ceil(beats / (100*bar)));
-    for (let at=q(row.at); at<end; at+=step) rect(at*scale,0,1,228,"#4d5f5c");
+    let start = q(row.at);
+    const partial = row.pickup ?? row.short;
+    if (partial != null) {
+      rect(start*scale,0,1,228,"#4d5f5c");
+      start += typeof partial === "number" ? partial : q(partial);
+    }
+    for (let at=start; at<end; at+=step) rect(at*scale,0,1,228,"#4d5f5c");
   });
 } else {
   for(let i=0;i<beats;i+=Math.max(1,Math.ceil(beats/100))) rect(i*scale,0,1,228,i%4?"#243331":"#4d5f5c");

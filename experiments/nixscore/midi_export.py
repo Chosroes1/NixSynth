@@ -10,6 +10,8 @@ from midi_check import ticks, verify
 from tempo_map import TempoMap, rational
 
 PPQ = 480
+RAMP_ERROR_US = 100
+MAX_RAMP_STEPS = 8192
 CHANNELS = {"lights": 0, "wood": 1}
 
 
@@ -25,7 +27,77 @@ def marker_tick(point):
     return int(tick)
 
 
-def conductor(study, span):
+def tempo_steps(clock, boundaries, stop):
+    """Approximate elapsed time, including accumulated MIDI rounding error."""
+    rows = []
+    elapsed = Fraction(0)  # actual MIDI microseconds at the next interval start
+    worst = count = 0
+    curved = any(clock.ramps)
+
+    def emit(i, start, end):
+        nonlocal elapsed, worst, count
+        ramp = clock.ramps[i]
+        left, right = Fraction(start, PPQ), Fraction(end, PPQ)
+        target = clock.seconds(right) * 1000000
+        # Correct accumulated rounding at the next knot. Keep the old
+        # rounded marker period on every constant segment.
+        micros = (target-elapsed)/(right-left) if ramp else clock.periods[i]*1000000
+        period = round(micros)
+        if not 1 <= period <= 0xffffff:
+            raise UnrepresentableMarker("Tempo outside MIDI range")
+        finish = elapsed + (right-left)*period
+        error = abs(finish-target)
+        if ramp:
+            # Error derivative = encoded period - 60e6 / BPM(q).
+            # Each monotone segment has at most one interior extremum.
+            peak = clock.positions[i] + ramp.offset_at_bpm(Fraction(60000000, period))
+            if left < peak < right:
+                actual = elapsed + (peak-left)*period
+                error = max(error, abs(actual-clock.seconds(peak)*1000000))
+            if error > RAMP_ERROR_US and end-start > 1:
+                mid = (start+end)//2
+                emit(i, start, mid)
+                emit(i, mid, end)
+                return
+            count += 1
+            if count > MAX_RAMP_STEPS:
+                raise UnrepresentableMarker(f"More than {MAX_RAMP_STEPS} MIDI ramp steps. Use WAV")
+        if curved and error > RAMP_ERROR_US:
+            raise UnrepresentableMarker(
+                f"MIDI timing error exceeds {RAMP_ERROR_US} us at ticks {start}–{end}. Use WAV")
+        rows.append(dict(tick=start, micros=period, rounded=micros != period))
+        elapsed = finish
+        worst = max(worst, error)
+
+    for i, start in enumerate(boundaries):
+        end = boundaries[i+1] if i+1 < len(boundaries) else stop
+        if end <= start:
+            raise ValueError("Expected increasing tempo ticks inside the score")
+        if not 1 <= round(clock.periods[i]*1000000) <= 0xffffff:
+            raise UnrepresentableMarker("Tempo outside MIDI range")
+        emit(i, start, end)
+    timing = dict(tempos=rows)
+    if curved:
+        timing["approximation"] = dict(steps=count, limitUs=RAMP_ERROR_US, maxErrorUs=float(worst))
+    return timing
+
+
+def event_error_us(midi, clock):
+    """Read the actual tempo messages and note boundaries back in tick order."""
+    tick = elapsed = worst = 0
+    period = 500000
+    for event in mido.merge_tracks(midi.tracks):
+        tick += event.time
+        elapsed += event.time * period
+        if event.type == "set_tempo":
+            period = event.tempo
+        elif event.type in ("note_on", "note_off", "end_of_track"):
+            expected = clock.seconds(Fraction(tick, midi.ticks_per_beat))*1000000
+            worst = max(worst, abs(Fraction(elapsed, midi.ticks_per_beat)-expected))
+    return float(worst)
+
+
+def conductor(study, span, stop=None):
     track = mido.MidiTrack([mido.MetaMessage("track_name", name=study["title"])])
     if "timeline" not in study:
         tempo = round(Fraction(60000000, study["bpm"]))
@@ -36,16 +108,12 @@ def conductor(study, span):
 
     timeline = study["timeline"]
     clock = TempoMap(timeline["speeds"])
-    changes = []
-    tempos = []
-    for point, period in zip(timeline["speeds"], clock.periods, strict=True):
-        tick = marker_tick(point)
-        micros = period * 1000000
-        tempo = round(micros)
-        if not 1 <= tempo <= 0xffffff:
-            raise UnrepresentableMarker("Tempo outside MIDI range")
-        tempos.append(dict(tick=tick, micros=tempo, rounded=micros != tempo))
-        changes.append((tick, mido.MetaMessage("set_tempo", tempo=tempo)))
+    boundaries = [marker_tick(point) for point in timeline["speeds"]]
+    if boundaries[-1] >= span:
+        raise ValueError("Marker outside score")
+    timing = tempo_steps(clock, boundaries, span if stop is None else stop)
+    changes = [(r["tick"], mido.MetaMessage("set_tempo", tempo=r["micros"]))
+               for r in timing["tempos"]]
     previous = -1
     for point in timeline["signatures"]:
         tick = marker_tick(point)
@@ -66,7 +134,7 @@ def conductor(study, span):
         track.append(event.copy(time=tick-last))
         last = tick
     track.append(mido.MetaMessage("end_of_track", time=span-last))
-    return track, {"tempos": tempos}
+    return track, timing
 
 
 def performance(study):
@@ -102,10 +170,15 @@ def performance(study):
             omitted.add("engine")
 
     midi = mido.MidiFile(type=1, ticks_per_beat=PPQ)
-    markers, timing = conductor(study, span)
+    stop = max(span, max((at for track in events.values() for at, _, _ in track), default=0))
+    markers, timing = conductor(study, span, stop)
     midi.tracks.append(markers)
     if "timeline" in study:
         omitted.update(("meter grouping", "marker identity", "marker binding"))
+        if "approximation" in timing:
+            omitted.add("continuous tempo curve")
+        if any("pickup" in r or "short" in r or "q" in r for r in study["timeline"]["signatures"]):
+            omitted.add("partial bar layout")
     for name, notes in events.items():
         track = mido.MidiTrack([mido.MetaMessage("track_name", name=name)])
         active = set()
@@ -143,5 +216,12 @@ def write_midi(study, path):
     else:
         with path.open("xb") as dest:
             dest.write(encoded)
-    verify(midi, mido.MidiFile(path))
+    actual = mido.MidiFile(path)
+    verify(midi, actual)
+    if "approximation" in report:
+        clock = TempoMap(study["timeline"]["speeds"])
+        error = event_error_us(actual, clock)
+        if error > RAMP_ERROR_US:
+            raise ValueError("MIDI event timing failed readback")
+        report["approximation"]["readbackMaxEventErrorUs"] = error
     return dict(report, sha256=hashlib.sha256(encoded).hexdigest())
