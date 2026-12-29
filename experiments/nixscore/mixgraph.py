@@ -6,6 +6,7 @@ import numpy as np
 from evaluate import evaluate
 from graph import transfer, validate_curve
 from pluck import RATE, beats, frame
+from tempo_map import TempoMap
 
 
 def load_mix(path, tracks, bpm):
@@ -64,7 +65,8 @@ class Automation:
     """Resolve beat positions once, evaluate each block on the absolute timeline."""
     def __init__(self, name, lane, bpm):
         points = lane.get("points")
-        if (type(bpm) is not int or bpm <= 0 or set(lane) != {"mode","points"}
+        valid_clock = isinstance(bpm, TempoMap) or (type(bpm) is int and bpm > 0)
+        if (not valid_clock or set(lane) != {"mode","points"}
                 or lane["mode"] not in ("linear","hold") or not isinstance(points,list)
                 or not 1 <= len(points) <= 4096):
             raise ValueError(f"Invalid automation at {name}")

@@ -150,7 +150,8 @@ def plan_version(result, bpm, names, old):
         raise ValueError(result["issues"])
     # A repeated mix can skip planning, but not on object identity alone.
     notes = [(e["ref"], e["effective"], e["muted"]) for e in result["events"]]
-    key = json.dumps((bpm, result["length"], names, notes), allow_nan=False)
+    clock = bpm.key() if isinstance(bpm, pluck.TempoMap) else bpm
+    key = json.dumps((clock, result["length"], names, notes), allow_nan=False)
     for version in old:
         if version.key == key:
             return key, version.frames, version.stems

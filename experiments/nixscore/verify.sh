@@ -16,6 +16,7 @@ nix eval --json --file tests/performance-score.nix
 nix eval --json --file tests/performance-session.nix
 nix eval --json --file tests/articulation.nix
 nix eval --json --file tests/onset.nix
+nix eval --json --file tests/timeline.nix
 python -B -m unittest discover -s tests -v
 python -B -m unittest discover -s ../terminal -v
 if command -v node >/dev/null; then

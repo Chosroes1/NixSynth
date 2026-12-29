@@ -13,6 +13,7 @@ import numpy as np
 import soundfile as sf
 
 import graph
+from tempo_map import TempoMap
 
 
 RATE = 44100
@@ -26,6 +27,8 @@ def beats(q):
 
 def frame(at, bpm):
     # Round absolute positions, never the duration of a grid cell.
+    if isinstance(bpm, TempoMap):
+        return round(bpm.seconds(at) * RATE)
     return round(at * 60 * RATE / bpm)
 
 
