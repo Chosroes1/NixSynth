@@ -195,14 +195,14 @@ class StemCache:
         self.report = None
 
     def prepare(self, result, bpm, names, *, partner=None):
-        """partner, if given, is (other result, other track names) at the same BPM."""
+        """partner, if given, is (other result, other track names) or adds its own clock."""
         start = perf_counter()
-        scores = [(result, names)]
+        scores = [(result, names, bpm)]
         if partner is not None:
-            scores.append(partner)
+            scores.append((*partner, bpm) if len(partner) == 2 else partner)
         context = (pluck.RATE, pluck.SEED)
         old = self.versions if context == self.context else []
-        plans = [plan_version(score, bpm, routing, old) for score, routing in scores]
+        plans = [plan_version(score, bpm, routing, old) for score, routing, bpm in scores]
         planned = perf_counter()
         versions, reports = [], []
         for plan in plans:

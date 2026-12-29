@@ -1,5 +1,6 @@
 """An experimental terminal editor for the Lanterns study."""
 import argparse
+from fractions import Fraction
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nixscore"))
 from lab import address, beat, display
 from pluck import RATE, bounds, synthesize
 from model import Study, family
+from timeline import bar_start, locate, seconds
+from tempo_map import rational
 from panel import path_values
 from rules import editable_velocity, manual_first
 
@@ -170,15 +173,48 @@ def roll(s, c, w, last):
             c.put(2, y, f"{pitch(key):>4}", GOLD if key == s.note["pitch"] else FAINT)
     for x in range(cols):
         c.hits[7+x, 4] = ("seek", s.start+x*s.span/cols)
-    for b in range(int(s.start), int(s.start+s.span)+1):
-        x = pos(b)
-        if x < 7 or x >= w-2:
-            continue
-        if b % 4 == 0 or cols/s.span >= 5:
-            c.put(x, 4, str(b)[:w-1-x], FAINT)
-        if cols >= s.span or b % 4 == 0:
+    table = s.project.timeline if s.project else None
+    if table:
+        rows = table["signatures"]
+        # Sample visible cells only. Very fine meters must not expand the whole score.
+        previous_group = None
+        labels = []
+        for col in range(cols):
+            q = Fraction(str(s.start + (col+1)*s.span/cols))
+            row, bar, group = locate(rows, q)
+            if previous_group == (bar, group):
+                continue
+            major = not previous_group or previous_group[0] != bar
+            previous_group = bar, group
+            at = bar_start(rows, bar) + Fraction(4*sum(row["groups"][:group-1]), row["denominator"])
+            x = pos(at)
+            if not 7 <= x < w-2:
+                continue
             for y in range(top, bottom+1):
-                c.put(x, y, "│" if b % 4 == 0 else "·", GRID)
+                c.put(x, y, "│" if major and group == 1 else "·", GRID)
+            if group == 1:
+                labels.append((x, f"{bar}·{row['numerator']}/{row['denominator']}", FAINT))
+        for r in table["speeds"]:
+            x = pos(rational(r["at"]))
+            if 7 <= x < w-2:
+                labels.append((x, f"♩{rational(r['bpm'])}", GOLD))
+        edge = 7
+        for x in sorted({x for x, _, _ in labels}):
+            here = [(t, color) for col, t, color in labels if col == x]
+            label = " ".join(t for t, _ in here)
+            if x >= edge:
+                c.put(x+1, 4, label[:w-3-x], here[-1][1])
+                edge = x+len(label)+2
+    else:
+        for b in range(int(s.start), int(s.start+s.span)+1):
+            x = pos(b)
+            if x < 7 or x >= w-2:
+                continue
+            if b % 4 == 0 or cols/s.span >= 5:
+                c.put(x, 4, str(b)[:w-1-x], FAINT)
+            if cols >= s.span or b % 4 == 0:
+                for y in range(top, bottom+1):
+                    c.put(x, y, "│" if b % 4 == 0 else "·", GRID)
     if velocity:
         c.put(2, bottom+1, "─"*(w-4), GRID)
         c.put(2, bottom+3, "VEL", FAINT)
@@ -301,6 +337,8 @@ HELP = [
     "u undo · r redo · :w save · :q quit",
     ":wq save+quit · :q! discard · Ctrl-S/Q",
     "Space play/pause · 0 stop · L loop",
+    ":timeline · :meter 3/4 at bar 2",
+    ":tempo 90 at bar 3 · :seek sec 4",
     ":seek 17/2 · :mute · :solo · 4 tracks",
     "+ - zoom · v V pitch scale · , . pan",
     "Drag grid / divider · f follow · < > split",
@@ -373,7 +411,7 @@ def panel_view(s, c):
         c.put(0, y, " "*w)
     label = panel.mode
     if panel.mode == "PREVIEW":
-        label += f" · {len(panel.output)} {panel.preview_label}"
+        label += " · Timeline" if panel.preview_label == "timeline" else f" · {len(panel.output)} {panel.preview_label}"
         if panel.listening:
             label += " · " + panel.listening
     elif panel.mode == "NIX":
@@ -400,7 +438,7 @@ def panel_view(s, c):
                              "apply (n: { pitch = n.pitch + 2; })"]
     wrapped = []
     for row in lines:
-        if panel.mode == "PREVIEW" and width(row) > w-4:
+        if panel.mode in ("PREVIEW", "TIMELINE", "CONFLICT") and width(row) > w-4:
             target, _, row = row.partition("  ")
             wrapped.extend(wrap_rows(target, w-4))
         wrapped.extend(wrap_rows(row, w-4))
@@ -431,15 +469,31 @@ def draw(s,w,h):
         c.put(w-44+i*11,0,f"{i+1} {name}"+(" ◀" if s.tab == i else "  "),
               MINT if s.tab == i else FAINT,("tab",i))
     p = s.player
+    if s.panel.listening != "A" and s.panel.candidate and s.panel.candidate.project is not s.project:
+        s = s.panel.candidate
     c.put(1,1,f"[{p.state:6}]",MINT,("cmd","pause" if p.active else "play"))
     c.put(10,1,"[0]",FAINT,("cmd","stop"))
     c.put(14,1,"[Loop]",GOLD if p.loop else FAINT,("cmd","loop"))
     position = (f"Tail +{p.at-float(s.length):.2f}" if p.at > float(s.length)
                 else f"{p.at:5.2f}/{int(s.length)}")
-    c.put(22,1,f"{position}  {s.bpm} BPM",INK)
-    if w >= 62:
+    if s.project and s.project.timeline:
+        q = Fraction(str(p.at)).limit_denominator(1000000)
+        row, bar, group = locate(s.project.timeline["signatures"], q)
+        speed = next(r for r in reversed(s.project.timeline["speeds"]) if rational(r["at"]) <= q)
+        status = (f'{bar}.{group}  {row["numerator"]}/{row["denominator"]}  '
+                  f'{rational(speed["bpm"])} BPM  q={p.at:.2f}  {float(seconds(s.bpm, q)):.3f}s')
+        if p.at > float(s.length):
+            status = f"Tail +{p.at-float(s.length):.2f}  " + status
+        c.put(22, 1, status[:w-23], INK)
+        if w >= 80 and len(status) < w-39:
+            c.put(w-16, 1, "FOLLOW" if s.follow else "FREE", MINT if s.follow else FAINT)
+            if p.silent:
+                c.put(w-9, 1, "NULL OUT", GOLD)
+    else:
+        c.put(22,1,f"{position}  {s.bpm} BPM",INK)
+    if w >= 62 and not (s.project and s.project.timeline):
         c.put(45,1,"FOLLOW" if s.follow else "FREE",MINT if s.follow else FAINT)
-    if p.silent and w >= 66:
+    if p.silent and w >= 66 and not (s.project and s.project.timeline):
         c.put(54,1,"NULL OUT",GOLD)
     label = (f"{s.name} · {s.start:g}+{s.span:g}b · {s.scale}st" if s.tab == 0
              else ("","Events","Origin","Tracks · monitor")[s.tab])
@@ -460,7 +514,7 @@ def draw(s,w,h):
         n = s.note
         value = (pitch(n["pitch"]),n["params"]["pick"],editable_velocity(e))[s.param]
         c.put(1,h-3,f"{parameters(e)[s.param]} {value}  {address(e['ref'])}",GOLD)
-    dirty = "*" if s.saved != s.edits() else ""
+    dirty = "*" if s.saved != s.edit_state() else ""
     if s.result["issues"]:
         text = f"REVIEW{dirty} · {len(s.result['issues'])} pending · :review · :q"
     elif s.draft is None:

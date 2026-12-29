@@ -85,10 +85,14 @@ if (swing) {
   hint.textContent += (data.targets.length > 1 ? "\n以首个变化的音为例" : "") +
     "\nA　" + route(data.paths[0]) + "\nB　" + route(data.paths[1]);
 }
-$("tempo").textContent = stats.bpm + " BPM · " + beats + " BEATS";
+$("tempo").textContent = (data.clock ? data.clock.map(r=>+(60/r[2]).toFixed(3)).join(" → ") : stats.bpm)
+  + " BPM · " + beats + " BEATS";
+if (data.fields.includes("timeline"))
+  document.querySelector("main > p").textContent =
+    "卷帘按 B 版显示。A、B 和差分按秒对齐，变速后同一时刻可能对应不同拍位。";
 $("format").textContent = (stats.rate/1000) + " kHz · 24 bit · " + stats.A.frames + " frames";
 $("reuse").textContent = "复用 " + stats.reusedVoices + " / " + events.length + " 个音";
-$("address").textContent = data.targets.join(" · ");
+$("address").textContent = data.targets.join(" · ") || "时间轴";
 document.querySelector(".metrics small").textContent = "编辑涉及的字段";
 $("picks").textContent = data.fields.join(" · ");
 if (gateOrder || swing) {
@@ -102,14 +106,14 @@ if (gateOrder || swing) {
 $("picks").style.fontSize = "16px";
 if (data.targets.length > 1) {
   $("address").textContent = data.targets.length + " 个音";
-  $("address").title = data.targets.join(" · ");
+  $("address").title = data.targets.join(" · ") || "时间轴";
   document.querySelector(".metrics div:nth-child(2) small").textContent = "首个编辑目标 · 音高与拍位";
 }
 if (stats.rmsGainB) {
   document.querySelector("main > p").textContent =
     "两版已按整曲均方根电平对齐。B 的增益调整为 " + (20*Math.log10(stats.rmsGainB)).toFixed(2) + " dB。";
 }
-$("note").textContent = "MIDI " + edit.effective.pitch + " · " + q(edit.effective.at);
+$("note").textContent = edit ? "MIDI " + edit.effective.pitch + " · " + q(edit.effective.at) : "全曲";
 $("window").textContent = first.toFixed(2) + " – " + last.toFixed(2);
 const labels = document.querySelector(".labels");
 labels.textContent = "";
@@ -126,14 +130,23 @@ function rect(x,y,width,height,fill,stroke="none",r=0) {
   return node;
 }
 const scale = 960/beats;
-const region = rect(from/seconds*scale,0,(to-from)/seconds*scale,228,"#28312f");
-for(let i=0;i<beats;i+=Math.max(1,Math.ceil(beats/100))) rect(i*scale,0,1,228,i%4?"#243331":"#4d5f5c");
+const region = rect(scoreAt(from)*scale,0,(scoreAt(to)-scoreAt(from))*scale,228,"#28312f");
+if (data.signatures) {
+  data.signatures.forEach((row, i, rows) => {
+    const end = rows[i+1] ? q(rows[i+1].at) : beats;
+    const bar = row.numerator * 4 / row.denominator;
+    const step = bar * Math.max(1, Math.ceil(beats / (100*bar)));
+    for (let at=q(row.at); at<end; at+=step) rect(at*scale,0,1,228,"#4d5f5c");
+  });
+} else {
+  for(let i=0;i<beats;i+=Math.max(1,Math.ceil(beats/100))) rect(i*scale,0,1,228,i%4?"#243331":"#4d5f5c");
+}
 const high = events.reduce((v,e)=>Math.max(v,e.effective.pitch),0);
 const low = events.reduce((v,e)=>Math.min(v,e.effective.pitch),127);
 const colors = ["#83bbdb","#9a89cf","#577686","#679597","#78d8c0","#cad58f","#c2879b","#8894bc"];
 for(const event of [...events].sort((a,b)=>Number(!!a.edit)-Number(!!b.edit))){
   const v=event.effective;
-  const same=event.ref.pattern===edit.ref.pattern && event.ref.event===edit.ref.event;
+  const same=edit && event.ref.pattern===edit.ref.pattern && event.ref.event===edit.ref.event;
   const color=event.edit?"#ffba76":colors[study.tracks.indexOf(v.track)%colors.length];
   const x=q(v.at)*scale, y=12+(high-v.pitch)*196/Math.max(1,high-low);
   const width=Math.max(1,q(v.duration)*scale);

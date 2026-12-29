@@ -107,7 +107,21 @@ let
 
   # Candidate project adapter, independent of the earlier Lanterns session.
   instrument = engine: params: { inherit engine params; };
-  project = { id, title, bpm, tracks, mix ? null }:
+  project = { id, title, bpm ? null, timeline ? null, tracks, mix ? null }:
+    assert (bpm == null) != (timeline == null);
+    assert timeline != null || !builtins.isFunction tracks;
+    let
+      arrange = grid: arrangeTracks (if builtins.isFunction tracks then tracks grid else tracks);
+      initial = (import ./timeline.nix).inspect (timeline // {
+        inherit id;
+        length = grid: (arrange grid).length;
+      });
+    in { inherit id title; }
+      // (if timeline == null then { inherit bpm; score = arrange null; }
+          else { inherit timeline; score = arrange initial.meter; }
+            // (if builtins.isFunction tracks then { inherit arrange; } else {}))
+      // (if mix == null then {} else { inherit mix; });
+  arrangeTracks = tracks:
     let
       part = key:
         let t = tracks.${key};
@@ -118,10 +132,7 @@ let
           params = { pick = 0.24; pan = 0; decay = 0.3; } // voice.params // v.params;
           velocity = v.velocity or 0.7;
         }) t.score);
-    in {
-      inherit id title bpm;
-      score = s.par (map part (attrNames tracks));
-    } // (if mix == null then {} else { inherit mix; });
+    in s.par (map part (attrNames tracks));
 in s // {
   inherit located pitches line note rest chord rhythm pulses occurrence project instrument;
   # Sample a waveshaper over [-1,1], including both endpoints and zero.

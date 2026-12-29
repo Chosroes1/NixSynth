@@ -13,6 +13,7 @@ import soundfile as sf
 
 from pluck import RATE, beats, bounds, frame
 from stems import StemCache
+from timeline import seconds as score_seconds, position as score_position
 from production import INPUT_GAIN, Mixdown
 
 
@@ -36,7 +37,7 @@ def audition_window(events, bpm, length):
         end = bounds(e["effective"], bpm)[2]
         ends.append(min(score_end, end) if e["muted"] else end)
     tail = max(ends)
-    end = max(tail, min(score_end, tail + frame(context, bpm)))
+    end = max(tail, min(score_end, frame(score_position(bpm, Fraction(tail, RATE)) + context, bpm)))
     return float(start), (frame(start, bpm), end)
 
 
@@ -51,6 +52,7 @@ class Transport:
     def __init__(self, bpm, length, silent=False, *, stems=None, backend="mpv", mix=None):
         if backend not in ("mpv", "sdl"):
             raise ValueError("Unknown audio backend")
+        self.graph = mix
         self.mixdown = Mixdown(mix) if mix else None
         self.backend = backend
         self.output = self.queued = None
@@ -76,20 +78,21 @@ class Transport:
 
     def prepare(self, result, names, active, partner=None, *, window=None):
         """Synchronous offline probes accept the result immediately."""
-        take, self.report = self._render(result, names, active, partner, window)
+        take, self.report = self._render(result, names, active, partner, window, self.bpm, self.graph)
         return take
 
-    def _render(self, result, names, active, partner, window):
+    def _render(self, result, names, active, partner, window, clock, graph):
         # The single worker can warm the cache even after cancellation.
         # Only the caller knows whether this request still owns the UI.
         start = perf_counter()
         self.mark("worker")
-        tracks = self.stems.prepare(result, self.bpm, names, partner=partner)
+        tracks = self.stems.prepare(result, clock, names, partner=partner)
         # Repeating a take reuses one final PCM mix, even after a new evaluation.
         key = frozenset(active), window
         reused = self.cache is not None and self.cache[1] == tracks and self.last_mix[0] == key
         if self.mixdown:
-            full = self.mixdown.update(result, self.bpm, names, tracks, key[0])
+            self.mixdown.graph = graph
+            full = self.mixdown.update(result, clock, names, tracks, key[0])
             if self.mixdown.report["peak"] > .65:
                 raise ValueError("Project mix exceeds preview headroom. Reduce mix levels.")
             reused = self.mixdown.report["reused"]
@@ -130,11 +133,12 @@ class Transport:
             if self.backend == "mpv":
                 self.temp = tempfile.TemporaryDirectory(prefix="nixsynth-")
             self.pool = ThreadPoolExecutor(max_workers=1)
-        other = (partner.result, partner.names) if partner is not None else None
+        other = (partner.result, partner.names, partner.bpm) if partner is not None else None
         if window is not None:
-            self.at = window[0] * self.bpm / (60 * RATE)
+            self.at = float(score_position(self.bpm, Fraction(window[0], RATE)))
         self.mark("submit")
-        self.job = self.pool.submit(self._render, study.result, study.names, study.audible(), other, window)
+        self.job = self.pool.submit(self._render, study.result, study.names, study.audible(),
+                                    other, window, self.bpm, self.graph)
 
     def pause(self):
         if self.job:
@@ -189,9 +193,9 @@ class Transport:
     def _end_beat(self):
         """Preserve the resume position while a project effect is ringing."""
         if self.report.get("window"):
-            return self.report["window"][1] * self.bpm / (60 * RATE)
+            return float(score_position(self.bpm, Fraction(self.report["window"][1], RATE)))
         if "mix" in self.report:
-            return self.report["mix"]["frames"] * self.bpm / (60 * RATE)
+            return float(score_position(self.bpm, Fraction(self.report["mix"]["frames"], RATE)))
         return self.length
 
     def _poll_pcm(self):
@@ -203,10 +207,10 @@ class Transport:
             raise
         if not remaining:
             self.queued = None
-            self.at = origin * self.bpm / (60 * RATE)
+            self.at = float(score_position(self.bpm, Fraction(origin, RATE)))
             return "repeat" if self.loop else "end"
         if total-remaining > skip:
-            position = (origin + total - remaining) * self.bpm / (60 * RATE)
+            position = float(score_position(self.bpm, Fraction((origin + total - remaining), RATE)))
             self.at = min(position, self._end_beat())
             self.mark("position")
 
@@ -221,7 +225,7 @@ class Transport:
                 self._start_pcm(take)
                 return
             # A local WAV already starts at the requested absolute frame.
-            start = 0 if self.report.get("window") else self.at * 60/self.bpm
+            start = 0 if self.report.get("window") else float(score_seconds(self.bpm, self.at))
             command = ["mpv", "--no-config", "--no-input-terminal", "--no-video",
                        "--term-status-msg=" + self.status_message,
                        f"--start={start:.6f}"]
@@ -245,13 +249,13 @@ class Transport:
             if match:
                 h, m, sec = map(float, match.groups())
                 seconds = origin + h*3600 + m*60 + sec
-                self.at = min(self._end_beat(), seconds * self.bpm / 60)
+                self.at = min(self._end_beat(), float(score_position(self.bpm, seconds)))
                 self.mark("position")
         code = self.player.poll()
         if code is not None:
             self.player.stdout.close()
             self.player = None
-            self.at = origin * self.bpm / 60
+            self.at = float(score_position(self.bpm, origin))
             if code:
                 raise ValueError(f"mpv exited {code} · check audio output")
             return "repeat" if self.loop else "end"

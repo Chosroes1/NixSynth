@@ -12,7 +12,7 @@ import numpy as np
 from lab import address, beat, changes, parse_shift, trace
 from pluck import compare, render, write_checked
 from production import INPUT_GAIN, Mixdown, project_pair, render_project
-from project import Project, repair, require_clean, select, update
+from project import Project, TimelineError, repair, require_clean, select, update
 from rules import freeze_family, velocity_path, without_rule
 
 
@@ -23,6 +23,10 @@ def parse_args():
     commands = parser.add_subparsers(dest="command", required=True)
     for command in ("inspect", "check", "review", "members", "diff", "cache"):
         commands.add_parser(command)
+    timing = commands.add_parser("timeline", help="Inspect or preview a JSON marker patch")
+    timing.add_argument("--draft", help="JSON file or - for stdin")
+    timing.add_argument("--cursor", type=parse_shift, default=parse_shift("0"))
+    timing.add_argument("--save", type=Path)
     commands.add_parser("trace").add_argument("target")
     for command in ("render", "midi", "compare", "listen"):
         op = commands.add_parser(command)
@@ -108,8 +112,10 @@ def amend(args, event):
 
 
 def write_mix(study, path, mix=None):
-    audio = (render_project(study["after"], study["bpm"], mix) if mix
-             else render(study["after"], study["bpm"]))
+    from tempo_map import clock_for
+    clock = clock_for(study)
+    audio = (render_project(study["after"], clock, mix) if mix
+             else render(study["after"], clock))
     peak = float(np.max(np.abs(audio)))
     if not peak:
         raise ValueError("Silent result")
@@ -134,8 +140,7 @@ def describe(study):
 
 
 def dispatch(args):
-    project = Project(args.project)
-    layer = project.read(args.session)
+    project, layer = Project.open_session(args.project, args.session)
     study = project.resolve(layer)
     result = study["after"]
     events = result["events"]
@@ -143,10 +148,27 @@ def dispatch(args):
     status = int(bool(result["issues"]))
     memberships = result.get("memberships", {})
     pending = [name for name, group in memberships.items() if group["pending"]]
+    if command == "timeline":
+        from timeline import markers, preview
+        from lab import unique_fields
+        if args.draft is None:
+            if args.save:
+                raise ValueError("--save requires --draft")
+            return dict(**markers(project), timing=project.timing, issues=result["issues"]), status
+        raw = sys.stdin.read() if args.draft == "-" else Path(args.draft).read_text(encoding="utf-8")
+        patch = json.loads(raw, object_pairs_hook=unique_fields)
+        if args.cursor < 0:
+            raise ValueError("Negative cursor")
+        report, candidate, revised = preview(project, result, layer, patch, args.cursor)
+        if args.save and not report["issues"]:
+            candidate.save(args.save, layer)
+            report["saved"] = str(args.save)
+        return report, int(bool(report["issues"]))
     if command == "members":
         return memberships, status
     if command == "inspect":
         return dict(title=project.title, id=project.id, bpm=project.bpm, length=result["length"],
+                    **({"timeline": project.timeline} if project.timeline else {}),
                     velocityRules={k:v["version"] for k,v in project.velocity_rules.items()},
                     pendingFamilies=pending, **({"mix":project.mix.describe()} if project.mix else {}),
                     tracks=project.tracks, tools=project.tools, issues=result["issues"], events=[
@@ -154,8 +176,10 @@ def dispatch(args):
                              muted=e["muted"], **e["effective"])
                         for e in sorted(events, key=lambda e: beat(e["effective"]["at"]))]), status
     if command == "check":
-        return dict(events=len(events), changes=len(layer), issues=result["issues"],
-                    pendingFamilies=pending), status
+        report = dict(events=len(events), changes=len(layer), issues=result["issues"], pendingFamilies=pending)
+        if project.timing:
+            report["markerChanges"] = sum(len(project.timing[k]) for k in ("meters", "tempos"))
+        return report, status
     if command == "review":
         return describe(study), status
     if command == "trace":
@@ -184,22 +208,27 @@ def dispatch(args):
         return dict(saved=str(args.save), issues=issues, changes=len(new)), int(bool(issues))
     if status:
         return dict(issues=result["issues"]), 1
+    original = project
+    if project.timing and command in ("cache", "compare", "listen"):
+        original = Project(project.path)
+        study.update(before=original.original, beforeBpm=original.bpm, beforeTimeline=original.timeline)
     if command == "cache":
         from stems import StemCache, project_tracks
         cache = StemCache()
         base, names = project_tracks(study["before"])
-        stems = cache.prepare(base, project.bpm, names)
-        original = cache.report
+        stems = cache.prepare(base, original.clock, names)
+        cold = cache.report
         if project.mix:
-            mixdown = Mixdown(project.mix)
-            mixdown.update(base, project.bpm, names, stems)
-            original.update(mix=mixdown.report, gain=INPUT_GAIN)
+            mixdown = Mixdown(original.mix)
+            mixdown.update(base, original.clock, names, stems)
+            cold.update(mix=mixdown.report, gain=INPUT_GAIN)
         edited, routing = project_tracks(result)
-        stems = cache.prepare(edited, project.bpm, routing, partner=(base, names))
+        stems = cache.prepare(edited, project.clock, routing, partner=(base, names, original.clock))
         if project.mix:
-            mixdown.update(edited, project.bpm, routing, stems)
+            mixdown.graph = project.mix
+            mixdown.update(edited, project.clock, routing, stems)
             cache.report.update(mix=mixdown.report, gain=INPUT_GAIN)
-        return dict(cold=original, comparison=cache.report), 0
+        return dict(cold=cold, comparison=cache.report), 0
     if command in ("scratch", "rule", "refresh", "order", "bypass", "enable"):
         from scratch import preview, preview_policy, preview_refresh, preview_rule
         if command == "refresh":
@@ -241,8 +270,8 @@ def dispatch(args):
         return write_midi(study, args.output), 0
     if command == "listen":
         from listen import bundle
-        return {"page": str(bundle(args.output, study, mix=project.mix))}, 0
-    pair = project_pair(study, project.mix) if project.mix else None
+        return {"page": str(bundle(args.output, study, mix=project.mix, before_mix=original.mix))}, 0
+    pair = project_pair(study, project.mix, before_mix=original.mix) if project.mix else None
     return compare(study, args.output, pair=pair), 0
 
 
@@ -251,6 +280,9 @@ if __name__ == "__main__":
         data, code = dispatch(parse_args())
         print(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False))
         sys.exit(code)
+    except TimelineError as error:
+        print(json.dumps(dict(issues=error.issues), ensure_ascii=False))
+        sys.exit(1)
     except (ValueError, OSError, subprocess.CalledProcessError, KeyError, TypeError) as error:
         print(error, file=sys.stderr)
         sys.exit(2)

@@ -15,7 +15,7 @@ NixSynth 是一个用 Nix 定义乐谱、乐器和混音的合成器。终端编
 
 工程入口是 `.nix` 文件，可以引用其他 Nix 模块和数据文件。会话是依赖原工程的 JSON 文件。归档可编辑工程时，应同时保留入口、引用文件和会话。WAV 保存最终声音，MIDI 保存可交换的演奏事件。
 
-普通工程使用固定的正整数 BPM。乐谱及单音乐器尾音合计最长 60 秒，混音图另有延迟尾音限制。当前版本支持离线合成与终端试听，尚未实现录音、实时 MIDI 输入和外部插件宿主。
+工程可使用固定 BPM 或[全曲时间轴](manual/timeline.md)。乐谱及单音乐器尾音合计最长 60 秒，混音图另有延迟尾音限制。当前版本支持离线合成与终端试听，尚未实现录音、实时 MIDI 输入和外部插件宿主。
 
 <a id="setup"></a>
 ## 2. 运行环境
@@ -56,7 +56,8 @@ export NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
 | --- | --- |
 | `id` | 用于匹配会话的稳定工程标识 |
 | `title` | 终端显示的标题 |
-| `bpm` | 每分钟四分音符数 |
+| `bpm` | 固定速度，每分钟四分音符数，正整数 |
+| `timeline` | 与 `bpm` 二选一，定义具名拍号、分组和速度标记。可将 `tracks` 写成读取小节信息的函数 |
 | `tracks.<轨道名>.score` | 该轨的乐谱。各轨同起，工程跨度取最长轨 |
 | `tracks.<轨道名>.instrument` | 可选的乐器与默认参数，省略时使用拨弦 |
 | `mix` | 可选的混音函数，定义节点和输出 |
@@ -103,7 +104,8 @@ python -B "$studio" --project "$project"
 | 操作 | 按键或命令 |
 | --- | --- |
 | 播放或暂停、停止并归零、切换循环 | 空格、`0`、`L` |
-| 定位到指定拍位 | `:seek 17/2`，拍位从 0 开始 |
+| 定位到拍位、小节或秒 | `:seek 17/2`、`:seek bar 3`、`:seek sec 4.5`，拍位从 0 开始，小节从 1 开始 |
+| [查看时间轴、试改拍号与速度](manual/timeline.md) | `:timeline`、`:meter 3/4 at bar 2`、`:tempo 90 at bar 3` |
 | 卷帘、事件表、来源树、轨道 | `1`、`2`、`3`、`4` |
 | 选音、切轨、切换同源实例 | ← →、↑ ↓、`[` 和 `]` |
 | 缩放、平移 | 滚轮或 `+` / `-`，拖动网格空白处 |
@@ -165,7 +167,7 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 | 输出 | 内容 |
 | --- | --- |
 | WAV | 44.1 kHz、双声道、24 位 PCM。含混音图的工程可在输出路径后加 `--bus 节点名` 或 `--bus @轨道名` 导出指定信号 |
-| MIDI | 最多 16 轨，480 PPQ、固定速度、4/4 拍号，保留音高、时刻与力度。音色算法、效果和编辑关系只保存在工程中 |
+| MIDI | 最多 16 轨，480 PPQ，保留可表示的速度、拍号、音高、时刻与力度。拍组和标记绑定保留在工程中。音色算法、效果和编辑关系只保存在工程中 |
 | `listen/listen.html` | 内嵌原版 A、修改版 B 及差分 B − A，按 `1`、`2`、`3` 切换 |
 
 <a id="help"></a>
@@ -190,6 +192,8 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 | --- | --- | --- |
 | [欢迎来到月面旅行团](manual/moon-tour.md) | `experiments/nixscore/examples/moon-tour/project.nix` | [八小节 Nix 乐谱](../experiments/nixscore/examples/moon-tour/score.nix)，九轨合奏与变奏 |
 | Sketch | `experiments/nixscore/examples/sketch.nix` | 重复、移调、局部编辑与力度规则 |
+| Sketch · Time | `experiments/nixscore/examples/timeline/project.nix` | 固定乐谱与跟随小节的降速点 |
+| Group Pulses | `experiments/nixscore/examples/timeline/groups.nix` | 按拍组生成节奏 |
 | Brook | `experiments/nixscore/examples/tutorial/mix.nix` | 三轨编排与延迟返回 |
 | Estuary | `experiments/nixscore/examples/estuary/production.nix` | 八轨混音与增量渲染 |
 

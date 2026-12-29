@@ -13,7 +13,7 @@ import numpy as np
 import soundfile as sf
 
 import graph
-from tempo_map import TempoMap
+from tempo_map import TempoMap, clock_for
 
 
 RATE = 44100
@@ -200,8 +200,8 @@ def render(result, bpm):
 
 def render_pair(study):
     """Share synthesis between two passes without a persistent sample cache."""
-    left, left_length = plan(study["before"], study["bpm"])
-    right, right_length = plan(study["after"], study["bpm"])
+    left, left_length = plan(study["before"], clock_for(study, before=True))
+    right, right_length = plan(study["after"], clock_for(study))
     before = np.zeros((max(left_length, right_length), 2))
     after = np.zeros_like(before)
     reused = 0

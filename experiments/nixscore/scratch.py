@@ -197,6 +197,8 @@ def preview(project, result, layer, targets, *, expression=None, tool=None):
                  for e in events]
     info = dict(path=str(project.path), bpm=project.bpm, title=project.title, id=project.id,
                 tracks=project.tracks, length=result["length"])
+    if project.timeline:
+        info.update(timeline=project.timeline)
     with tempfile.TemporaryDirectory(prefix="nixscore-draft-") as temp:
         file = Path(temp)/"draft.nix"
         if expression is not None:

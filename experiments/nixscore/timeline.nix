@@ -32,15 +32,18 @@ let
       }) ordered;
       located = map (t: t // (grid.resolve t.position)) (named tempos);
       valid = sort (a: b: less a.at b.at) (filter (t: t ? at) located);
-      checkBounds = m: if less m.at length then [] else [ (issue "outside-score" m.id) ];
+      # Meter-driven arrangements may change length when the grid changes.
+      span = if builtins.isFunction length then length grid else length;
+      checkBounds = m: if less m.at span then [] else [ (issue "outside-score" m.id) ];
       badTimes = concatMap checkBounds signatures
         ++ concatMap (t: if t ? code then [ (removeAttrs t [ "bpm" ]) ] else checkBounds t) located
         ++ duplicates "duplicate-tempo" (t: t.at) valid
         ++ (if valid == [] || (head valid).at != zero then [ { code = "missing-first-tempo"; } ] else []);
-      issues = if malformed != [] then malformed else if badBars != [] then badBars else badTimes;
+      issues = if malformed != [] then malformed else if badBars != [] then badBars else
+        assert positive span; badTimes;
       speeds = map (t: t // { tempo = period t.bpm; }) valid;
       ready = x: if issues == [] then x else throw "Unresolved timeline: ${toJSON issues}";
-    in assert isString id && id != "" && positive length && isAttrs meters && isAttrs tempos;
+    in assert isString id && id != "" && (builtins.isFunction length || positive length) && isAttrs meters && isAttrs tempos;
     {
       inherit issues;
       meter = ready grid;

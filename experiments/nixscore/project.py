@@ -6,8 +6,10 @@ import re
 from lab import address, beat, evaluate, unique_fields
 from pluck import plan, RATE
 from mixgraph import MixGraph
+from tempo_map import TempoMap
 from rules import apply_rules, columns, matches, valid_spec
 
+TIMED_FORMAT = "nixscore-timeline-1"
 FORMAT = "nixscore-review-1"
 RULE_FORMAT = "nixscore-rules-1"
 FAMILY_FORMAT = "nixscore-rules-2"
@@ -115,17 +117,36 @@ def validate_layer(changes):
             raise ValueError(f"Invalid or duplicate change #{i}") from None
 
 
+class TimelineError(ValueError):
+    def __init__(self, issues):
+        self.issues = issues
+        super().__init__(json.dumps(issues, ensure_ascii=False))
+
+
 class Project:
     """Freeze the Nix source until an explicit reload. Layers carry no executable paths."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, timing=None, patch=None, previous=None):
         self.path = Path(path).resolve(strict=True)
-        raw = evaluate("open.nix", dict(path=str(self.path), rate=RATE))
+        request = dict(path=str(self.path), rate=RATE)
+        if timing is not None:
+            request.update(timing=timing)
+        if patch is not None:
+            request.update(patch=patch, previous=previous)
+        raw = evaluate("open.nix", request)
+        if raw.get("issues"):
+            raise TimelineError(raw["issues"])
+        self.timeline = raw.get("timeline")
+        self.timing = raw.get("timing")
         self.title, self.bpm, self.id = raw["title"], raw["bpm"], raw["id"]
         if not all(isinstance(v, str) and v and v.isprintable() for v in [self.title, self.id]):
             raise ValueError("Expected printable project id and title")
-        if type(self.bpm) is not int or self.bpm <= 0:
+        if self.timeline:
+            self.clock = TempoMap(self.timeline["speeds"])
+        elif type(self.bpm) is not int or self.bpm <= 0:
             raise ValueError("Expected positive integer BPM")
+        else:
+            self.clock = self.bpm
         self.tools = raw["tools"]
         self.sources = {}
         self.score = raw["score"]
@@ -158,29 +179,55 @@ class Project:
                 raise ValueError(f"Unknown identity rule at {key}")
             if track not in self.tracks:
                 self.tracks.append(track)
-        self.mix = MixGraph(raw["mix"], self.tracks, self.bpm) if "mix" in raw else None
+        self.mix = MixGraph(raw["mix"], self.tracks, self.clock) if "mix" in raw else None
         self.original = self.resolve([])["after"]
 
     @property
     def stem(self):
         return re.sub(r"[^A-Za-z0-9_-]", "-", self.title)[:48] or "study"
 
+    def revise(self, patch):
+        if not isinstance(patch, dict) or not patch:
+            raise ValueError("Expected a nonempty timeline patch")
+        return Project(self.path, timing=self.timing, patch=patch, previous=self.snapshot)
+
+    @classmethod
+    def open_session(cls, project, path):
+        if path is None:
+            return cls(project), []
+        data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+        timing = None
+        if isinstance(data, dict) and data.get("format") == TIMED_FORMAT:
+            if set(data) != {"format", "project", "changes", "timing"} or not isinstance(data["timing"], dict):
+                raise ValueError("Invalid timeline session")
+            timing = data["timing"]
+        instance = cls(project, timing=timing)
+        return instance, instance._read(data)
+
     def read(self, path):
         if path is None:
             return []
-        data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
-        if not isinstance(data, dict) or data.get("format") not in (FORMAT, RULE_FORMAT, FAMILY_FORMAT, ORDER_FORMAT):
+        return self._read(json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields))
+
+    def _read(self, data):
+        formats = (FORMAT, RULE_FORMAT, FAMILY_FORMAT, ORDER_FORMAT, TIMED_FORMAT)
+        if not isinstance(data, dict) or data.get("format") not in formats:
             raise ValueError("Expected a review session with selection evidence")
         if data.get("project") != self.id:
             raise ValueError("Session belongs to another project")
         validate_layer(data.get("changes"))
-        if data["format"] != session_format(data["changes"]):
+        if data["format"] == TIMED_FORMAT:
+            if not self.timing or data.get("timing") != self.timing:
+                raise ValueError("Open this session with its timeline")
+        elif data["format"] != session_format(data["changes"]):
             raise ValueError("Rule data and session format disagree")
         return data["changes"]
 
     def save(self, path, changes):
         validate_layer(changes)
         data = dict(format=session_format(changes), project=self.id, changes=changes)
+        if self.timing:
+            data.update(format=TIMED_FORMAT, timing=self.timing)
         encoded = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False)
         with Path(path).open("x", encoding="utf-8") as target:
             target.write(encoded + "\n")
@@ -209,7 +256,8 @@ class Project:
         missing = [k for k in requests if k not in self._manual_values]
         if missing:
             inputs = [dict(name=name, index=i, velocity=v) for name, i, v in missing]
-            values = evaluate("open.nix", dict(path=str(self.path), rate=RATE, snapshot=self.snapshot, inputs=inputs),
+            values = evaluate("open.nix", dict(path=str(self.path), rate=RATE, snapshot=self.snapshot, inputs=inputs,
+                                              **({"timing": self.timing} if self.timing else {})),
                               roots=[self.path.parent])
             self._manual_values.update(zip(missing, values, strict=True))
         rules = self.velocity_rules.copy()
@@ -222,15 +270,18 @@ class Project:
 
     def resolve(self, changes):
         validate_layer(changes)
+        meta = dict(title=self.title, bpm=self.bpm, tracks=self.tracks)
+        if self.timeline:
+            meta.update(timeline=self.timeline)
         if not changes and hasattr(self, "original"):
-            return dict(title=self.title, bpm=self.bpm, tracks=self.tracks, changes=[],
+            return dict(**meta, changes=[],
                         before=self.original, after=self.original, checks=[])
         result = evaluate("apply.nix", dict(score=self.score, changes=changes))
         after = result["after"]
         # A rejected change stays in the layer, never in the auditioned notes.
         # Validate the underlying sound even if a target is awaiting review.
         try:
-            plan({**after, "issues": []}, self.bpm)
+            plan({**after, "issues": []}, self.clock)
         except ValueError:
             if not changes:
                 raise
@@ -241,15 +292,15 @@ class Project:
             for e in after["events"]:
                 if e["edit"] and evidence[address(e["ref"])] != e["inherited"]:
                     try:
-                        plan(dict(after, issues=[], events=[e]), self.bpm)
+                        plan(dict(after, issues=[], events=[e]), self.clock)
                     except ValueError as exc:
                         after["issues"].append(dict(ref=e["ref"], code="unplayable-edit", detail=str(exc)))
                         e.update(edit=None, effective=e["inherited"], muted=False)
-            plan({**after, "issues": []}, self.bpm)
+            plan({**after, "issues": []}, self.clock)
         errors = {address(issue["ref"]): issue["code"] for issue in after["issues"]}
         for check in result["checks"]:
             check["code"] = errors.get(address(check["ref"]))
         if any("transform" in c for c in changes):
             apply_rules(self.rule_columns(changes, result), changes, result)
-        return dict(title=self.title, bpm=self.bpm, tracks=self.tracks, changes=changes,
+        return dict(**meta, changes=changes,
                     before=getattr(self, "original", after), **result)

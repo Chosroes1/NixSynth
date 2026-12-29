@@ -1,5 +1,6 @@
 """An in-memory Nix draft and a modal, reversible audition."""
 import copy
+from fractions import Fraction
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +9,10 @@ from lab import address, display
 from rules import velocity_path
 from scratch import preview, preview_policy, preview_refresh, preview_rule
 from transport import audition_window
+from pluck import frame
+from project import TimelineError
+from tempo_map import rational
+from timeline import describe_marker, markers, parse_patch, preview as preview_time
 
 
 def brief(value):
@@ -162,8 +167,60 @@ class Panel:
             lines.append(row["target"] + "  " + detail)
         self.show("PREVIEW", lines)
 
+    def time_command(self, study, op, arg):
+        table = markers(study.project)
+        if op == "timeline":
+            lines = [f'{r["id"]} · {describe_marker(r)}'
+                     for kind in ("signatures", "speeds") for r in table[kind]]
+            self.show("TIMELINE", lines + ["", ":meter 7/8 2+2+3 at bar 2",
+                       ":tempo 90 at bar 3 as slow · :tempo 90 at q 8 as slow",
+                       ":tempo drop NAME · :meter drop NAME · :seek bar 2"])
+            return
+        patch = parse_patch(study.project, op, arg)
+        cursor = Fraction(str(study.player.at)).limit_denominator(1000000)
+        try:
+            report, project, revised = preview_time(study.project, study.result, study.layer, patch, cursor)
+        except TimelineError as exc:
+            self.show("CONFLICT", [json.dumps(i, ensure_ascii=False) for i in exc.issues])
+            return
+        if report["issues"]:
+            self.show("CONFLICT", [f'{i["code"]} · {address(i["ref"])}' for i in report["issues"]])
+            return
+        if not report["markers"]:
+            study.message = "No marker changes"
+            return
+        candidate = copy.copy(study)
+        candidate.project, candidate.bpm = project, project.clock
+        candidate.load(revised)
+        candidate.index = next((i for i,e in enumerate(candidate.events) if e["ref"] == study.current["ref"]), 0)
+        candidate.review = None
+        candidate.span = min(candidate.span, float(candidate.length))
+        candidate.pan(candidate.start)
+
+        def times(key):
+            return " → ".join(f'{float(rational(report[k][key])):.3f}s' for k in ("before", "after"))
+        lines = [f'Cursor q={cursor} · {times("cursorSeconds")} · Score {times("scoreSeconds")}']
+        for change in report["markers"]:
+            a, b = map(describe_marker, (change["old"], change["new"]))
+            lines.append(f'{change["id"]} · {a} → {b}')
+        lines += [f'{len(report["affected"])} notes changed in value or timing', *report["affected"]]
+        # Center both takes on the same passage even if a meter edit moved a tempo.
+        changes = [c for c in report["markers"] if c["kind"] == "speeds"] or report["markers"]
+        anchor = min(rational(c[side]["at"]) for c in changes for side in ("old", "new") if c[side])
+        limit = min(study.length, candidate.length)
+        self.start = max(Fraction(0), min(anchor, limit)-2)
+        self.stop = min(anchor+4, limit)
+        study.player.pause()
+        self.position = study.player.at
+        self.candidate, self.revised = candidate, revised
+        self.preview_label = "timeline"
+        self.show("PREVIEW", lines)
+
     def stop_audition(self, study):
         study.player.pause()
+        if study.project:
+            study.player.bpm, study.player.graph = study.bpm, study.project.mix
+            study.player.length = float(study.length)
         study.player.at = self.position
         self.listening = None
 
@@ -171,12 +228,11 @@ class Panel:
         self.stop_audition(study)
         if commit:
             before = study.snapshot()
-            study.load(self.revised)
-            study.index = self.candidate.index
-            study.reveal()
+            study.switch(self.candidate.project, self.revised, self.candidate.current["ref"])
             study.undo.append(before)
             study.redo.clear()
-            study.message = f"Applied {len(self.output)} changes · u undo"
+            study.message = ("Timeline applied · u undo" if self.preview_label == "timeline" else
+                             f"Applied {len(self.output)} changes · u undo")
         else:
             study.message = "Cancelled"
         self.mode = self.candidate = self.revised = None
@@ -195,6 +251,10 @@ class Panel:
         if key is not None:
             self.listening = "A" if key == "a" else "B"
         current, partner = (after, before) if self.listening == "B" else (before, after)
+        if before.project is not after.project:
+            study.player.bpm, study.player.graph = current.bpm, current.project.mix
+            study.player.length = float(current.length)
+            self.window = frame(self.start, current.bpm), frame(self.stop, current.bpm)
         study.player.play(current, partner, window=self.window)
 
     def handle(self, study, key):

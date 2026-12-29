@@ -52,3 +52,10 @@ class TempoMap:
     def key(self):
         return [(q.numerator, q.denominator, p.numerator, p.denominator)
                 for q, p in zip(self.positions, self.periods, strict=True)]
+
+
+def clock_for(study, *, before=False):
+    if before and "beforeTimeline" in study:
+        timeline = study["beforeTimeline"]
+        return TempoMap(timeline["speeds"]) if timeline else study["beforeBpm"]
+    return TempoMap(study["timeline"]["speeds"]) if "timeline" in study else study["bpm"]

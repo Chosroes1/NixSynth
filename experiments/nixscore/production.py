@@ -1,6 +1,7 @@
 """Optional project buses. The editor, WAV export and A/B share this renderer."""
 import numpy as np
 
+from tempo_map import clock_for
 from blocks import BlockRenderer
 from stems import StemCache, project_tracks
 
@@ -55,12 +56,14 @@ def render_project(result, bpm, graph):
     return Mixdown(graph).update(ordered, bpm, names, stems)
 
 
-def project_pair(study, graph):
-    bpm = study["bpm"]
+def project_pair(study, graph, *, before_mix=None):
     cache = StemCache()
     mixdown = Mixdown(graph)
     output = []
-    for result in (study["before"], study["after"]):
+    for side in ("before", "after"):
+        result = study[side]
+        bpm = clock_for(study, before=side == "before")
+        mixdown.graph = before_mix if side == "before" and before_mix else graph
         ordered, names = project_tracks(result)
         stems = cache.prepare(ordered, bpm, names)
         output.append(mixdown.update(ordered, bpm, names, stems))

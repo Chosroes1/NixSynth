@@ -74,6 +74,17 @@ const {study, stats, sounds} = data;
 const q = v => v.num / v.den;
 const events = study.after.events;
 const edit = events.find(e => e.edit);
+// The score drawing follows take B. Audio and its difference share elapsed time.
+function scoreAt(t) {
+  if (!data.clock) return t / seconds;
+  const [at, start, period] = data.clock.findLast(r => r[1] <= t);
+  return at + (t-start)/period;
+}
+function timeAt(at) {
+  if (!data.clock) return at * seconds;
+  const [q0, start, period] = data.clock.findLast(r => r[0] <= at);
+  return start + (at-q0)*period;
+}
 /*__PLOT__*/const line=rect(0,0,2,228,"#f6f5e9");
 let ctx, buffers, gains, animation, sources=[], start=0, offset=from, mode=1, loop=true, busy=false;
 function position(){
@@ -83,7 +94,7 @@ function position(){
 }
 function draw(){
   const t=position();
-  line.setAttribute("x",Math.min(958,t/seconds*scale));
+  line.setAttribute("x",Math.min(958,scoreAt(t)*scale));
   slider.value=t;
   $("time").textContent=t.toFixed(2)+" s";
   if(!loop && t>=duration && sources.length){stop();offset=0;draw();return;}
@@ -144,7 +155,7 @@ $("play").onclick=toggle;
 $("loop").onclick=()=>seek(loop?0:from,!loop);
 for(let i=0;i<3;i++)$("mode"+i).onclick=()=>select(i);
 slider.oninput=()=>seek(Number(slider.value),false);
-svg.onclick=e=>seek((e.clientX-svg.getBoundingClientRect().left)/svg.clientWidth*beats*seconds,false);
+svg.onclick=e=>seek(timeAt(Math.max(0,(e.clientX-svg.getBoundingClientRect().left)/svg.clientWidth*beats)),false);
 document.onkeydown=e=>{
   if(e.altKey||e.metaKey||e.ctrlKey||e.repeat)return;
   if(e.code==="Space" && e.target.tagName!=="BUTTON"){e.preventDefault();toggle();}

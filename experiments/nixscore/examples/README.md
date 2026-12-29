@@ -11,7 +11,8 @@
 | 曲目 | 工程与用途 |
 | --- | --- |
 | Brook | [独奏](tutorial/solo.nix)、[三轨](tutorial/arrangement.nix)、[混音](tutorial/mix.nix)，配合写谱与音色教程 |
-| Sketch | [三遍乐句](sketch.nix)，练习局部编辑。[Glass](glass.nix)、[Prism](prism.nix)、[Porcelain](porcelain.nix) 用同一份谱展示不同乐器和效果。[时间实验](../../../docs/experiments/009-timeline.md)延长一个音，比较换拍和变速 |
+| Sketch | [三遍乐句](sketch.nix)，练习局部编辑。[Glass](glass.nix)、[Prism](prism.nix)、[Porcelain](porcelain.nix) 用同一份谱展示不同乐器和效果。[时间实验](../../../docs/experiments/009-timeline.md)延长一个音，比较换拍和变速。可在终端打开[时间轴工程](timeline/project.nix) |
+| Group Pulses | [四小节节奏](timeline/groups.nix)，修改 7/8 的分组时重新生成音符，见[时间轴手册](../../../docs/manual/timeline.md) |
 | Estuary | [八轨编排](estuary/song.nix)、[Enamel 版本](estuary/production.nix)、[Swing 版本](onset/estuary.nix)，用于多轨试听、[起音对照](../../../docs/experiments/008-onset.md)和缓存验证 |
 | Lanterns | [双声部练习](piece.nix)，用于早期编辑与拨弦实验 |
 | Bent Triangle | [单周期波形](cycle.nix)，用于自定义振荡器 |

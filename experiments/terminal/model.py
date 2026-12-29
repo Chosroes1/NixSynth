@@ -9,6 +9,7 @@ import subprocess
 from lab import address, beat, evaluate, read_edits
 from pluck import plan
 from project import Project, repair, update
+from timeline import bar_start, markers, position
 from rules import editable_velocity, freeze_family, manual_base, without_rule
 from transport import Transport
 from panel import Panel
@@ -28,18 +29,19 @@ def track(e):
 class Study:
     def __init__(self, wide=False, session=None, silent=False, project=None, *, backend="mpv"):
         self.module = "../terminal/wide.nix" if wide else "session.nix"
-        self.project = Project(project) if project else None
+        self.project, layer = Project.open_session(project, session) if project else (None, [])
         self.marks = set()
         self.panel = Panel()
         self.editor = None
         self.review = None
         self.checks = []
         if self.project:
-            data = self.project.resolve(self.project.read(session))
+            data = self.project.resolve(layer)
         else:
             edits = read_edits(session) if session or not wide else []
             data = evaluate(self.module, edits)
-        self.title, self.bpm = data["title"], data["bpm"]
+        self.title = data["title"]
+        self.bpm = self.project.clock if self.project else data["bpm"]
         self.load(data)
         self.player = Transport(self.bpm, self.length, silent, backend=backend,
                                 mix=self.project.mix if self.project else None)
@@ -48,7 +50,7 @@ class Study:
         self.muted, self.solo = set(), set()
         self.tab, self.param = 0, 1
         self.undo, self.redo = [], []
-        self.saved = self.edits()
+        self.saved = self.edit_state()
         self.draft = self.edit_base = self.command = self.drag = None
         self.binding_mode = None
         self.message = ""
@@ -94,7 +96,7 @@ class Study:
         if not self.project:
             raise ValueError("Reload requires --project")
         # Do not replace a usable view if source evaluation or validation fails.
-        fresh = Project(self.project.path)
+        fresh = Project(self.project.path, timing=self.project.timing)
         if fresh.id != self.project.id:
             raise ValueError("Project id changed")
         data = fresh.resolve(self.layer)
@@ -102,7 +104,7 @@ class Study:
         self.load(data)
         self.project = fresh
         self.marks.clear()
-        self.title, self.bpm = fresh.title, fresh.bpm
+        self.title, self.bpm = fresh.title, fresh.clock
         self.player.close()
         self.player = Transport(self.bpm, self.length, self.player.silent,
                                 stems=self.player.stems, backend=self.player.backend, mix=fresh.mix)
@@ -156,21 +158,38 @@ class Study:
             return self.layer
         return [e["edit"] for e in self.events if e["edit"]]
 
-    def snapshot(self):
-        return self.edits(), self.current["ref"], self.param
+    def edit_state(self):
+        return self.edits(), self.project.timing if self.project else None
 
-    def restore(self, snapshot):
-        edits, ref, param = snapshot
-        self.load(self.project.resolve(edits) if self.project else evaluate(self.module, edits))
-        self.index = next(i for i,e in enumerate(self.events) if e["ref"] == ref)
-        self.param = param
+    def snapshot(self):
+        return self.edits(), self.current["ref"], self.param, self.project
+
+    def switch(self, project, data, ref):
+        self.load(data)
+        if project is not self.project:
+            self.project = project
+            self.bpm = project.clock
+            self.player.bpm, self.player.graph = project.clock, project.mix
+            self.player.length = float(self.length)
+            self.player.at = min(self.player.at, float(self.length))
+            self.span = min(self.span, float(self.length))
+            self.pan(self.start)
+            self.marks.intersection_update(address(e["ref"]) for e in self.events)
+            self.muted.intersection_update(self.tracks)
+            self.solo.intersection_update(self.tracks)
+        self.index = next((i for i,e in enumerate(self.events) if e["ref"] == ref), 0)
         self.reveal()
         self.show_pending()
+
+    def restore(self, snapshot):
+        edits, ref, self.param, project = snapshot
+        data = project.resolve(edits) if project else evaluate(self.module, edits)
+        self.switch(project, data, ref)
 
     def change(self, change):
         if self.draft is not None and self.panel.listening:
             self.panel.stop_audition(self)
-        edits, ref, param = self.snapshot()
+        edits, ref, param, project = self.snapshot()
         if self.project:
             updated = update(edits, self.current, change, self.binding_mode)
             data = self.project.resolve(updated)
@@ -183,7 +202,7 @@ class Study:
         updated = [item for item in edits if item["ref"] != ref]
         if len(change) > 1:
             updated.append(change)
-        self.restore((updated, ref, param))
+        self.restore((updated, ref, param, project))
 
     def adjust(self, direction, *, pick=None):
         param = self.param
@@ -315,7 +334,7 @@ class Study:
             with path.open("x", encoding="utf-8") as f:
                 json.dump(edits, f, ensure_ascii=False, indent=2)
                 f.write("\n")
-        self.saved = edits
+        self.saved = self.edit_state()
         self.message = f"Saved {path.name}"
         return path
 
@@ -328,10 +347,14 @@ class Study:
             self.save()
             self.quit = op == "wq"
         elif op in ("q", "q!") and not arg:
-            if op == "q" and self.edits() != self.saved:
+            if op == "q" and self.edit_state() != self.saved:
                 self.message = "Unsaved · :wq save / :q! discard"
             else:
                 self.quit = True
+        elif op in ("timeline", "tempo", "meter"):
+            if not self.project or self.result["issues"]:
+                raise ValueError("Requires a project without pending changes")
+            self.panel.time_command(self, op, arg.strip())
         elif op in ("nix", "tools", "tool", "rule", "rules", "members", "refresh",
                     "order", "bypass", "enable", "why", "cache",
                     "select", "source", "line", "editor"):
@@ -341,7 +364,7 @@ class Study:
             action = freeze_family if op == "freeze" else without_rule
             new = action(self.layer, arg.strip())
             self.player.pause()
-            self.restore((new, before[1], before[2]))
+            self.restore((new, *before[1:]))
             self.undo.append(before)
             self.redo.clear()
             label = "Fixed members of" if op == "freeze" else "Detached"
@@ -380,7 +403,13 @@ class Study:
             if self.player.active:
                 self.player.play(self)
         elif op == "seek":
-            self.seek(float(Fraction(arg)))
+            if arg.startswith("bar ") and self.project:
+                q = bar_start(markers(self.project)["signatures"], int(arg[4:]))
+            elif arg.startswith("sec "):
+                q = position(self.bpm, Fraction(arg[4:]))
+            else:
+                q = Fraction(arg)
+            self.seek(float(q))
         elif op == "play":
             if not self.player.active:
                 self.player.play(self)

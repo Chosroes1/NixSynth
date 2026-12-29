@@ -9,11 +9,12 @@ from evaluate import ROOT, evaluate
 from lab import address, changes
 from pluck import compare
 from production import project_pair
+from tempo_map import clock_for
 
 
-def bundle(directory, project=None, *, match_rms=False, targets=None, action=None, mix=None):
+def bundle(directory, project=None, *, match_rms=False, targets=None, action=None, mix=None, before_mix=None):
     study = project if project is not None else evaluate("examples/lanterns.nix")
-    pair = project_pair(study, mix) if mix else None
+    pair = project_pair(study, mix, before_mix=before_mix) if mix else None
     stats = compare(study, directory, match_rms=match_rms, pair=pair)
     return write_page(directory, study, stats, project=project is not None, targets=targets, action=action)
 
@@ -33,6 +34,13 @@ def write_page(directory, study, stats, *, project=True, targets=None, action=No
         edited = [e for e in study["after"]["events"] if marked(e)]
         data["targets"] = [address(e["ref"]) for e in edited]
         data["fields"] = sorted({k for e in edited for k in changes(e)})
+        if "timeline" in study:
+            clock = clock_for(study)
+            data["clock"] = [[float(q), float(t), float(p)] for q,t,p in zip(
+                clock.positions, clock.times, clock.periods, strict=True)]
+            data["signatures"] = study["timeline"]["signatures"]
+            if "beforeTimeline" in study:
+                data["fields"].append("timeline")
         if targets is not None:
             data.update(action=action, fields=["duration" if action in ("gate-order", "swing") else "velocity"])
             if action != "refresh" and edited:
