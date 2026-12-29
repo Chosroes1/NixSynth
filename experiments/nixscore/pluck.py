@@ -13,6 +13,7 @@ import numpy as np
 import soundfile as sf
 
 import graph
+from tuning import frequency, validate_tuning
 from tempo_map import TempoMap, clock_for
 
 
@@ -78,13 +79,14 @@ def validate(note, ref, gate):
             and 0 <= note["velocity"] <= 1 and 0 <= note["pitch"] <= 127 and gate >= 1
             and 0 <= attack <= 2):
         raise ValueError(f"Out of range pluck parameter at {ref}")
+    validate_tuning(note, ref)
 
 
 def synthesize(note, ref, gate, size):
     validate(note, ref, gate)
     params = note["params"]
     pick, pan, decay = params["pick"], params["pan"], params["decay"]
-    freq = 440 * 2 ** ((note["pitch"] - 69) / 12)
+    freq = frequency(note)
     if note.get("engine") == "graph":
         dry, left, right = graph.execute(params, RATE, gate, size, freq)
         stereo = (1-pick) * dry[:, None] + pick * np.column_stack((left, right))
@@ -163,7 +165,7 @@ class Voice:
     def inputs(self):
         # Absolute position only matters through the two rounded endpoints.
         return (self.ref, self.note.get("engine", "pluck"),
-                self.note["pitch"], self.note["velocity"], self.note["params"],
+                frequency(self.note), self.note["velocity"], self.note["params"],
                 self.off - self.start, self.end - self.start)
 
     def sound(self):

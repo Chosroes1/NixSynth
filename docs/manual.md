@@ -9,6 +9,7 @@ NixSynth 是一个用 Nix 定义乐谱、乐器和混音的合成器。终端编
 | 对象 | 用途 | 参考 |
 | --- | --- | --- |
 | 乐谱 | 定义音符、节奏、片段长度、重复变奏和多轨编排 | [Nix 乐谱](manual/score.md) |
+| 音高与调律 | 可选实验，用 Hz、音分、频率比和音级写谱，以命令行检查和渲染 | [调律手册](manual/tuning.md) |
 | 乐器 | 为每个音生成声音，设置波形、包络、声像和单音效果 | [合成参数](manual/sound.md#pluck) |
 | 混音图 | 合并轨道，处理共享效果和增益自动化 | [总线与自动化](manual/sound.md#bus) |
 | 编辑会话 | 单独保存局部修改、规则和选择依据，重新加载时检查目标 | [会话与导出](#export) |
@@ -198,7 +199,7 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 | 会话无法打开 | 检查工程 ID、入口文件和会话格式 |
 | 无声或没有交互终端 | 检查播放器、`--silent`、静音和独听状态。`--preview Roll` 可打印界面后退出，`render` 可独立验证音频 |
 | 输出已存在 | 指定新文件名或新目录 |
-| MIDI 导出失败 | 检查同轨同音是否重叠，起音、时值和标记位置乘以 480 后是否为整数，速度渐变是否过陡 |
+| MIDI 导出失败 | 确认音高可精确表示为标准整数键，微分音工程可[导出 WAV](manual/tuning.md)。检查同轨同音是否重叠，起音、时值和标记位置乘以 480 后是否为整数，速度渐变是否过陡 |
 | 超过渲染时限 | 分段编排，为释放尾音预留时间 |
 
 <a id="examples"></a>
@@ -211,6 +212,7 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 | [欢迎来到月面旅行团](manual/moon-tour.md) | `experiments/nixscore/examples/moon-tour/project.nix` | [八小节 Nix 乐谱](../experiments/nixscore/examples/moon-tour/score.nix)，九轨合奏与变奏 |
 | Sketch | `experiments/nixscore/examples/sketch.nix` | 重复、移调、局部编辑与力度规则 |
 | Sketch · Time | `experiments/nixscore/examples/timeline/project.nix` | 固定乐谱与跟随小节的降速点 |
+| Still Water | `experiments/nixscore/examples/tuning/project.nix` | [平均律和纯律大三度对听](manual/tuning.md)，仅命令行 |
 | Group Pulses | `experiments/nixscore/examples/timeline/groups.nix` | 按拍组生成节奏 |
 | Brook | `experiments/nixscore/examples/tutorial/mix.nix` | 三轨编排与延迟返回 |
 | Estuary | `experiments/nixscore/examples/estuary/production.nix` | 八轨混音与增量渲染 |

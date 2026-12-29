@@ -1,6 +1,6 @@
 let
   inherit (builtins) attrNames concatMap filter groupBy hasAttr head isAttrs isInt length map toJSON;
-  inherit (import ./score.nix) time validateNote;
+  inherit (import ./score.nix) time tuning validateNote;
   # JSON encodes the entire structured reference, including path boundaries.
   key = e: toJSON (e.ref or null);
   numeric = x: isInt x || builtins.isFloat x;
@@ -36,6 +36,8 @@ let
         then issue "invalid-value"
         else if unknown != [] then [ { code = "unknown-field"; inherit ref unknown; } ]
         else if fields ? pitch && edit ? transpose then issue "conflicting-pitch"
+        else if (fields ? pitch || edit ? transpose) && tuning.tagged (value.pitchSource or null)
+          then issue "tuned-pitch-edit"
         else if (time.add value.at (edit.shift or 0)).num < 0 then issue "negative-onset"
         else if fields ? duration && (time.normalize fields.duration).num <= 0 then issue "invalid-duration"
         else [];

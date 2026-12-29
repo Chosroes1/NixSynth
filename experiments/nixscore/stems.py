@@ -12,9 +12,9 @@ from lab import beat
 def signature(voice):
     # Capture mutable metadata by value. Frame positions are absolute within a
     # stem, whereas Voice.inputs() describes the isolated waveform.
-    ref, engine, pitch, velocity, params, gate, size = voice.inputs()
+    ref, engine, hz, velocity, params, gate, size = voice.inputs()
     return (json.dumps(ref, sort_keys=True), voice.start, gate, size - gate,
-            engine, pitch, velocity, json.dumps(params, sort_keys=True))
+            engine, hz, velocity, json.dumps(params, sort_keys=True))
 
 
 FIELDS = ("identity", "start", "gate", "release", "engine", "pitch", "velocity", "params")

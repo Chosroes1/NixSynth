@@ -38,7 +38,7 @@ let
                 inherit at;
                 duration = cell.gate or cell.span;
                 velocity = cell.velocity or 0.7;
-              } // (if builtins.isAttrs raw then raw else { pitch = raw; });
+              } // (if builtins.isAttrs raw && !s.tuning.tagged raw then raw else { pitch = raw; });
             };
         in assert time.less 0 cell.span;
         { end = time.add at cell.span; entries = map entry (attrNames cell.notes); }

@@ -7,6 +7,7 @@ from io import BytesIO
 import mido
 
 from midi_check import ticks, verify
+from tuning import midi_key, tuned
 from tempo_map import TempoMap, rational
 
 PPQ = 480
@@ -158,13 +159,15 @@ def performance(study):
         name = note.get("track", ref["pattern"])
         if name not in channels:
             raise ValueError(f"No MIDI channel for {name}")
-        pitch = note["pitch"]
-        if not 0 <= pitch <= 127 or int(pitch) != pitch or not 0 < note["velocity"] <= 1:
-            raise ValueError(f"Unrepresentable pitch or velocity at {ref}")
+        pitch = midi_key(note, ref)
+        if tuned(note):
+            omitted.add("pitchSource")
+        if not 0 < note["velocity"] <= 1:
+            raise ValueError(f"Unrepresentable velocity at {ref}")
         start = ticks(note["at"], PPQ)
         end = start + ticks(note["duration"], PPQ)
         velocity = max(1, round(note["velocity"] * 127))
-        events[name].extend([(start, velocity, int(pitch)), (end, 0, int(pitch))])
+        events[name].extend([(start, velocity, pitch), (end, 0, pitch)])
         omitted.update("params." + key for key in note["params"])
         if "engine" in note:
             omitted.add("engine")

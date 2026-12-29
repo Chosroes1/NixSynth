@@ -2,6 +2,7 @@
 let
   inherit (builtins) attrNames deepSeq elemAt foldl' genList isString length map;
   time = import ./time.nix;
+  tuning = import ./tuning.nix;
   validKey = k: isString k && k != "";
   check = condition: message: if condition then true else throw message;
   number = x: builtins.isInt x || builtins.isFloat x;
@@ -9,11 +10,19 @@ let
     let
       at = time.normalize note.at;
       duration = time.normalize note.duration;
+      # Project onto the existing numeric axis for selection and dynamics.
+      # Don't let a numeric override silently keep a different sounding Hz.
+      tuned = if tuning.tagged (note.pitch or null) then tuning.resolve note.pitch
+        else if tuning.tagged (note.pitchSource or null) then
+          let resolved = tuning.resolve note.pitchSource;
+          in assert check (note.pitch == resolved.pitch) "Replace tuned pitches with a tuning expression";
+             resolved
+        else {};
     in
     assert check (at.num >= 0 && duration.num > 0) "Invalid onset or duration";
     assert check (builtins.isAttrs (note.params or {})) "Expected note parameters";
-    assert check (number (note.pitch or null) && (note.kind or "note") == "note") "Expected a pitched note";
-    note // { inherit at duration; kind = "note"; params = note.params or {}; };
+    assert check ((tuned ? pitch || number (note.pitch or null)) && (note.kind or "note") == "note") "Expected a pitched note";
+    note // tuned // { inherit at duration; kind = "note"; params = note.params or {}; };
 
   # listToAttrs alone keeps only the first value for a repeated key.
   eventSet = entries:
@@ -91,7 +100,10 @@ let
   transpose = semitones:
     assert check (number semitones) "Expected numeric semitones";
     transform { op = "transpose"; inherit semitones; }
-    (v: if v.kind == "note" then v // { pitch = v.pitch + semitones; } else v);
+    (v: if v.kind != "note" then v
+      else if tuning.tagged (v.pitchSource or null) then
+        v // tuning.resolve (tuning.cents v.pitchSource (100.0 * semitones))
+      else v // { pitch = v.pitch + semitones; });
   stretch = factor: score:
     let
       scale = time.multiply factor;
@@ -101,7 +113,7 @@ let
     assert check ((time.normalize factor).num > 0) "Stretch must be positive";
     (transform { op = "stretch"; inherit factor; } change score) // { length = scale score.length; };
 in {
-  inherit time eventSet pattern place sequence repeatNamed mapNotes transpose stretch validateNote;
+  inherit time tuning eventSet pattern place sequence repeatNamed mapNotes transpose stretch validateNote;
   par = combine true;
   repeat = count:
     assert check (builtins.isInt count && count >= 0) "Invalid repeat count";
