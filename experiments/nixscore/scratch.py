@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 
 from evaluate import evaluate
+from gestures import gesture
 from lab import address, beat, changes
 from project import amend_binding, binding, require_clean, select
 from rules import editable_velocity, family_of, manual_base, matches
@@ -46,7 +47,11 @@ def amend(event, patch, length):
         if not 0 <= at < length:
             raise ValueError("Onset outside score")
         delta = at - beat(base["at"])
-        if delta:
+        if "gestures" in edit:
+            move = at - beat(event["effective"]["at"])
+            if move:
+                edit["gestures"].append(gesture("shift", move))
+        elif delta:
             edit["shift"] = rational(delta)
         else:
             edit.pop("shift", None)
@@ -62,7 +67,12 @@ def amend(event, patch, length):
         raise ValueError("Expected params attribute set")
     values = {k: patch[k] for k in ("duration", "velocity") if k in patch}
     if "duration" in values:
-        values["duration"] = rational(fraction(values["duration"]))
+        duration = fraction(values.pop("duration"))
+        if "gestures" in edit:
+            if duration != beat(event["effective"]["duration"]):
+                edit["gestures"].append(gesture("setGate", duration))
+        else:
+            values["duration"] = rational(duration)
     note = dict(event["effective"], velocity=editable_velocity(event))
     for source, current, target, updates in [
             (base, note, fields, values),

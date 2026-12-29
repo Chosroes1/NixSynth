@@ -43,8 +43,28 @@ class ClipTests(unittest.TestCase):
         reference = path.with_name("full.wav")
         sf.write(reference, mix.mix(current.audible()), RATE, subtype="PCM_24")
         full, _ = sf.read(reference, always_2d=True)
-        np.testing.assert_array_equal(clip, full[left:right])
+        # A longer partner extends the shared window beyond this take's tail.
+        reference = full[left:right]
+        np.testing.assert_array_equal(clip[:len(reference)], reference)
+        self.assertFalse(clip[len(reference):].any())
         return clip, full, report
+
+    def test_lock_off_audition_and_cancel(self):
+        s = self.open("onset/pair.nix", "glass/bar/pair/y")
+        s.player.at = .25
+        for key in ("i", "right", "k", "left"):
+            s.action(key)
+        original = s.edit_base
+        a, first, ra = self.hear(s, "a", original, s)
+        b, second, rb = self.hear(s, "b", s, original)
+        self.assertLess(len(first), len(second))
+        self.assertEqual(rb["window"][1], len(second))
+        self.assertEqual(ra["window"], rb["window"])
+        self.assertEqual(ra["gain"], rb["gain"])
+        self.assertTrue(np.any(a != b))
+        s.action("esc")
+        self.assertEqual(s.player.at, .25)
+        self.assertFalse(s.layer or s.undo or s.player.active)
 
     def test_manual_move_across_another_note_and_undo(self):
         s = self.open()

@@ -9,5 +9,5 @@ in (import ../performance/functions.nix) // {
   scaleGate = durationRule "factor" multiply;
   limitGate = durationRule "limit" (limit: d: if less limit d then limit else d);
   minimumGate = durationRule "minimum" (minimum: d: if less d minimum then minimum else d);
-  setGate = durationRule "value" (value: _: value);
+  inherit (import ../../note-timing.nix) setGate;
 }

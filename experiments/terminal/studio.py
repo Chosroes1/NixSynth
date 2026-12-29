@@ -96,6 +96,10 @@ def inspector(s, c, x, w):
     n, base = e["effective"], e["inherited"]
     c.put(x+2, 3, address(e["ref"])[:w-4], INK)
     c.put(x+2, 4, f"@{beat(n['at'])}   gate {beat(n['duration'])}   {pitch(n['pitch'])}", FAINT)
+    fixed = "duration" in (e["edit"] or {}).get("set", {})
+    report = e.get("gestureReport")
+    label = f"{len(report['steps'])} steps" if report else "fixed" if fixed else "inherited"
+    c.put(x+2, 5, f"off {beat(n['at']) + beat(n['duration'])}   {label}"[:w-4], SKY)
     c.put(x+2, 6, "           Base    Now", FAINT)
     for j, name in enumerate(parameters(e)):
         def get(note):
@@ -334,6 +338,8 @@ HELP = [
     "i edit · a/b compare · Enter apply · Esc undo",
     "Tab field · ↑ ↓ adjust · Backspace reset",
     "Edit: ← → 1/12 beat · drag selected note",
+    "Project: k lock off · g gate · G inherit",
+    "S keep steps · F freeze · :gestures review",
     "u undo · r redo · :w save · :q quit",
     ":wq save+quit · :q! discard · Ctrl-S/Q",
     "Space play/pause · 0 stop · L loop",
@@ -362,6 +368,10 @@ def review(s, c, w, last):
     check = s.checks[index]
     c.box(0, 2, w, last-1, f"Review {index+1}/{len(s.checks)}", GOLD)
     status = check["code"] or "matched"
+    issues = check.get("gestureReport", {}).get("issues", [])
+    failed = issues[0] if issues and "id" in issues[0] else None
+    if failed:
+        status += f" · step {failed['id']} {failed['name']}"
     c.put(2, 3, f"{status} · {check['mode']} · {check['rule']}"[:w-4], GOLD)
 
     def describe(y, label, item):
@@ -378,7 +388,9 @@ def review(s, c, w, last):
     for k, item in enumerate(check["candidates"][:(last-10)//2], 1):
         describe(6+2*k, f"→ {k}", item)
     op = s.layer[index]["edit"]
-    fields = {k: v for k, v in op.items() if k not in ("ref", "set")}
+    fields = {k: v for k, v in op.items() if k not in ("ref", "set", "gestures")}
+    if "gestures" in op:
+        fields["steps"] = len(op["gestures"])
     fields.update(op.get("set", {}))
     summary = "  ".join(f"{k} {display(v)}" for k, v in fields.items())
     if "transform" in check:
@@ -387,6 +399,8 @@ def review(s, c, w, last):
     c.put(2,last-2,summary[:w-4],GOLD)
     total = len(check["candidates"])
     hint = f":candidate {index+1} 1 · {total} found · Esc browse" if total else "Esc choose another note"
+    if failed:
+        hint = f":dropstep {index+1} {failed['id']} · u undo"
     c.put(2,last-1,hint,MINT)
 
 
@@ -514,6 +528,9 @@ def draw(s,w,h):
         scope(s,c,main+1,side,last)
         c.divider = main
         c.put(main,(last+2)//2,"⋮",FAINT)
+    elif s.draft and s.project:
+        at, gate = beat(s.note["at"]), beat(s.note["duration"])
+        c.put(1,h-3,f"@{at}  gate {gate}  off {at+gate}",GOLD)
     else:
         n = s.note
         value = (pitch(n["pitch"]),n["params"]["pick"],editable_velocity(e))[s.param]
@@ -525,6 +542,14 @@ def draw(s,w,h):
         text = "NORMAL"+dirty+"  i edit  Space play  ? help  :q quit"
         if w >= 80:
             text += "   ↑↓ tracks   ←→ notes   :w save"
+    elif s.project:
+        prior = "gestures" in (s.edit_base.current["edit"] or {})
+        commit = ("S keep  F fix gate" if s.needs_freeze else
+                  "Enter keep  F freeze" if prior and e.get("gestureReport") else "Enter apply")
+        mode = "KEEP OFF" if s.keep_off else "MOVE"
+        text = f"{mode}{dirty}  a/b  {commit}  Esc cancel"
+        if w >= 70:
+            text += "  S keep steps" if e.get("gestureReport") and not s.needs_freeze else "  ←→ 1/12  ↑↓ value"
     else:
         text = "EDIT"+dirty+"  a/b clip  Enter apply  Esc cancel"
         if w >= 50:
@@ -537,6 +562,13 @@ def draw(s,w,h):
         take = s.panel.listening
         status = (f"Clip {take} · Space pause · a/b restart" if take and p.active
                   else "a original  b draft  Tab field  ↑↓ adjust")
+        if s.project and not (take and p.active):
+            toggle = "move" if s.keep_off else "lock"
+            status = f"k {toggle}  g gate  G reset  Tab {parameters(e)[s.param]}"
+            if not wide:
+                status += " " + str((pitch(s.note["pitch"]), s.note["params"]["pick"], editable_velocity(e))[s.param])
+    if s.gate_input is not None:
+        status = f"Gate (q) {s.gate_input}▏  " + (s.message or "Enter set  Esc back")
     if s.project and not s.message and s.draft is None:
         status = f"m mark [{len(s.marks)}]  :select  :nix  :tools  :source"
         pending = [k for k, v in s.result.get("memberships", {}).items() if v["pending"]]

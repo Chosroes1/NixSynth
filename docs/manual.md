@@ -112,6 +112,8 @@ python -B "$studio" --project "$project"
 | 切换当前轨静音或独听 | `:mute`、`:solo`，也可在命令后指定轨道名 |
 | 进入编辑、选择参数、调值 | `i`、Tab、↑ ↓ |
 | 编辑时移动起音 | ← →，每次 1/12 拍 |
+| 保持时长或松键 | 编辑时按 `k` 切换。锁定松键移动后，按 `S` 保留步骤或按 `F` 固定结果 |
+| 固定时长、恢复继承 | 编辑时按 `g`，输入正整数或分数后按 Enter 预览。大写 `G` 恢复继承时长 |
 | 切换固定音高与相对移调、恢复字段继承 | `p`、Backspace |
 | 对比编辑前与草稿、提交或取消 | `a` / `b`、Enter / Esc |
 | 撤销、重做 | `u`、`r` |
@@ -120,6 +122,12 @@ python -B "$studio" --project "$project"
 | 帮助 | `?` 或[终端命令参考](../experiments/terminal/README.md) |
 
 Enter 将编辑提交到当前会话。`:w` 在 `out/sessions/` 中新建 JSON 文件。原始 Nix 文件保持不变，撤销历史、布局和试听状态只在当前进程中有效。
+
+普通工程默认平移。切换到 `KEEP OFF` 后，向右移动会缩短按键，向左移动会延长按键。松键取移动前的起音加时长，以四分音符为单位。此处不含乐器释放或效果尾音。
+
+- **保留步骤**　大写 `S` 提交有序操作。用 `:gestures` 复核当前音的每一步。之后继续编辑此音，Enter 默认保留步骤。按 `:w` 时含有步骤的会话使用实验标识 `nixscore-gesture-study-1`，需用支持该实验的版本重开。
+- **固定结果**　大写 `F` 把当前音的时间步骤合并成相对起音偏移和手调时长。只有平移时保留原时长的继承关系。若有锁定松键或手调时长，改长原型后时长仍固定。
+- **复核冲突**　初次锁定松键移动后，Enter 会提示选择。Esc 取消整次编辑。若重开后某一步无效，先用 `:review N` 查看第 N 条修改，`:gestures` 查看步骤，`:dropstep N K` 仅移除其中第 K 步，`u` 可撤销。两种编号均从 1 开始。
 
 <a id="rules"></a>
 ## 5. 选区、修改和演奏规则
@@ -131,7 +139,7 @@ Enter 将编辑提交到当前会话。`:w` 在 `out/sessions/` 中新建 JSON �
 - `:rule 名称` 绑定工程定义的力度规则，重载时根据原谱重算。加 `family` 可跟踪本轨同原型、同事件名的实例。`:members` 查看成员，`:refresh 名称` 预览新增成员，Enter 确认。
 - `:why` 显示力度计算过程。`:bypass 名称` 和 `:enable 名称` 分别旁通和恢复规则。
 
-音高、力度、时值和起音的组合变换可以直接写入 Nix 工程，见[乐谱变换](manual/score.md#variation)、[时值规则](experiments/007-articulation.md)和[起音规则](experiments/008-onset.md)。独立实验的 `*-study-1` 文件使用各自的函数表，不能作为普通工程的 `--session`。
+音高、力度、时值和起音的组合变换可以直接写入 Nix 工程，见[乐谱变换](manual/score.md#variation)、[时值规则](experiments/007-articulation.md)和[起音规则](experiments/008-onset.md)。早期独立实验的 `onset-study-1` 等文件依赖各自的函数表，不能直接传给普通工程。当前 `gesture` 保存的 `nixscore-gesture-study-1` 支持普通工程的 `--session`。
 
 <a id="export"></a>
 ## 6. 会话与导出
@@ -152,6 +160,16 @@ python -B "$studio" --project "$project" --session "$session"
 ```
 
 `--transpose 3` 在继承音高上升高三个半音。`--pitch 63` 将音高固定为 MIDI 63。其他字段包括 `--velocity`、`--pick`、`--shift` 和 `--mute`。在已有会话上继续修改时，将 `--session` 放在 `edit` 前，用 `--save` 指定新文件。
+
+用 `gesture` 预览单音编辑。步骤从当前生效值开始，按书写顺序执行。`move` 平移，`lock` 移动起音并保留当前松键，`gate` 设置按键时长。数值使用整数或分数。下面的两步让起音回到原位，松键推迟 1/12 拍。起音须始终在工程内，时长须始终为正。
+
+```sh
+python -B "$cli" "$project" gesture "$target" move=1/12 lock=-1/12
+```
+
+结果的 `steps` 列出本次步骤，`timing` 列出前后的起音和松键，`snapshot` 给出合并后的局部编辑。用 `--keep-steps --save 新文件.json` 保存可重放的步骤，或用 `--freeze --save 新文件.json` 固定结果。初次保存含 `lock` 的编辑需显式选择。对已有步骤的音，`gesture` 默认追加，`--freeze` 可单独使用来合并已有步骤。
+
+重开后用 `trace` 查看 `gestureReport`，用 `review` 检查失效绑定和失败步骤。`drop-step 目标地址 步骤编号 --save 新文件.json` 移除一步并重新验证。若尚有冲突，输出会话保留其余修改，命令返回 1，试听和导出仍会暂停。详见[单音编辑实验](experiments/012-nixscore-plan.md)。
 
 <a id="mix"></a>
 ### 输出格式

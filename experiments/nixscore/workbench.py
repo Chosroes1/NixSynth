@@ -12,7 +12,7 @@ import numpy as np
 from lab import address, beat, changes, parse_shift, trace
 from pluck import compare, render, write_checked
 from production import INPUT_GAIN, Mixdown, project_pair, render_project
-from project import Project, TimelineError, repair, require_clean, select, update
+from project import Project, TimelineError, drop_step, repair, require_clean, select, update
 from rules import freeze_family, velocity_path, without_rule
 
 
@@ -29,16 +29,26 @@ def parse_args():
     timing.add_argument("--cursor", type=parse_shift, default=parse_shift("0"))
     timing.add_argument("--save", type=Path)
     commands.add_parser("trace").add_argument("target")
+    gesture = commands.add_parser("gesture", help="Preview ordered single-note timing steps")
+    gesture.add_argument("target")
+    gesture.add_argument("steps", nargs="*", metavar="move=Q|lock=Q|gate=Q")
+    gesture.add_argument("--save", type=Path)
+    gesture.add_argument("--mode", choices=["exact", "follow"])
+    storage = gesture.add_mutually_exclusive_group()
+    storage.add_argument("--freeze", action="store_true", help="Collapse timing steps into manual values")
+    storage.add_argument("--keep-steps", action="store_true", help="Replay the ordered steps on reload")
     for command in ("render", "midi", "compare", "listen"):
         op = commands.add_parser(command)
         op.add_argument("output", type=Path)
         if command == "render":
             op.add_argument("--bus", help="Render an active node or @track of an embedded mix")
-    for command in ("edit", "retarget", "drop"):
+    for command in ("edit", "retarget", "drop", "drop-step"):
         op = commands.add_parser(command)
         op.add_argument("target", help="address from inspect, or old address from review")
         op.add_argument("--save", type=Path, required=True, help="new session file")
-        if command != "drop":
+        if command == "drop-step":
+            op.add_argument("number", type=int, help="Timing step number, starting at 1")
+        if command in ("edit", "retarget"):
             op.add_argument("--mode", choices=["exact", "follow"])
         if command == "retarget":
             op.add_argument("destination", help="explicit address, even to accept the same path")
@@ -108,6 +118,8 @@ def amend(args, event):
     if args.mute is not None:
         edit["mute"] = args.mute
     if args.shift is not None:
+        if "gestures" in edit:
+            raise ValueError("Use gesture move=Q to append a move, or gesture --freeze first")
         edit["shift"] = dict(num=args.shift.numerator, den=args.shift.denominator)
     return edit
 
@@ -217,7 +229,7 @@ def dispatch(args):
         issues = project.resolve(new)["after"]["issues"]
         project.save(args.save, new)
         return dict(saved=str(args.save), issues=issues, changes=len(new)), int(bool(issues))
-    if command in ("retarget", "drop", "edit"):
+    if command in ("retarget", "drop", "drop-step", "edit"):
         if command == "edit":
             require_clean(study)
             event = select(events, args.target)
@@ -226,7 +238,10 @@ def dispatch(args):
         else:
             index = next((i for i,c in enumerate(layer) if address(c["edit"]["ref"]) == args.target), -1)
             dest = getattr(args, "destination", None)
-            new = repair(layer, index, select(events, dest) if dest else None, getattr(args, "mode", None))
+            if command == "drop-step":
+                new = drop_step(layer, index, args.number)
+            else:
+                new = repair(layer, index, select(events, dest) if dest else None, getattr(args, "mode", None))
         revised = project.resolve(new)
         issues = revised["after"]["issues"]
         if any(address(issue["ref"]) == dest for issue in issues):
@@ -235,6 +250,33 @@ def dispatch(args):
         return dict(saved=str(args.save), issues=issues, changes=len(new)), int(bool(issues))
     if status:
         return dict(issues=result["issues"]), 1
+    if command == "gesture":
+        from gestures import append_steps, parse_gesture, preview
+        event = select(events, args.target)
+        existing = "gestures" in (event["edit"] or {})
+        if not args.steps and not (existing and args.freeze):
+            raise ValueError("Specify timing steps or use --freeze on a saved sequence")
+        actions = list(map(parse_gesture, args.steps))
+        report, frozen = preview(event, beat(result["length"]), actions)
+        report["target"] = args.target
+        if report["issues"]:
+            return report, 1
+        keep = args.keep_steps or (existing and not args.freeze)
+        edit = append_steps(event, actions) if keep else frozen
+        new = update(layer, event, edit, args.mode)
+        revised = project.resolve(new)
+        report["issues"] = revised["after"]["issues"]
+        if report["issues"]:
+            return report, 1
+        report["snapshot"] = frozen
+        if keep:
+            report["replay"] = select(revised["after"]["events"], args.target)["gestureReport"]
+        if args.save:
+            if not keep and not args.freeze and any(a["name"] == "shiftKeepOff" for a in actions):
+                raise ValueError("Use --keep-steps to replay locked moves or --freeze to save a fixed gate")
+            project.save(args.save, new)
+            report["saved"] = str(args.save)
+        return report, 0
     original = project
     if project.timing and command in ("cache", "compare", "listen"):
         original = Project(project.path)

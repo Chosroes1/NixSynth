@@ -441,10 +441,39 @@ class Panel:
         p = study.project
         if not p:
             raise ValueError("Requires --project")
+        review = study.review
         study.review = None
         target = address(study.current["ref"])
         pos = p.sources.get(target)
-        if op == "select":
+        if op == "gestures":
+            if arg:
+                raise ValueError("Use :gestures on the selected note")
+            if review is not None:
+                check = study.checks[review]
+                report = check.get("gestureReport")
+                target = address(check["ref"])
+            else:
+                report = study.current.get("gestureReport")
+            lines = [target]
+            if report:
+                lines.append("Start @" + display(report["timing"]["before"]["at"])
+                             + "  off " + display(report["timing"]["before"]["off"]))
+                actions = {"shift": "move", "shiftKeepOff": "lock", "setGate": "gate"}
+                for step in report["steps"]:
+                    label = f"{step['id']} {actions[step['name']]}"
+                    if step["status"] == "blocked":
+                        reason = ", ".join(i["code"] for i in step["issues"]) or "upstream " + ", ".join(step["upstream"])
+                        lines.append(f"{label} blocked · {reason}")
+                        continue
+                    entry = step["entry"]
+                    n = entry["output"]
+                    at, gate = rational(n["at"]), rational(n["duration"])
+                    amount = next(iter(entry["params"].values()))
+                    lines.append(f"{label}={display(amount)}  @{at}  gate {gate}  off {at+gate}")
+            else:
+                lines.append("No timing steps applied")
+            self.show("GESTURES", lines)
+        elif op == "select":
             if arg == "clear":
                 study.marks.clear()
             elif arg in ("all", "track", "siblings"):

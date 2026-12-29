@@ -4,12 +4,14 @@ import json
 import re
 
 from lab import address, beat, evaluate, unique_fields
+from gestures import validate_actions
 from pluck import plan, RATE
 from mixgraph import MixGraph
 from tempo_map import TempoMap
 from rules import apply_rules, columns, matches, valid_spec
 
 TIMED_FORMAT = "nixscore-timeline-1"
+GESTURE_FORMAT = "nixscore-gesture-study-1"
 FORMAT = "nixscore-review-1"
 RULE_FORMAT = "nixscore-rules-1"
 FAMILY_FORMAT = "nixscore-rules-2"
@@ -17,6 +19,8 @@ ORDER_FORMAT = "nixscore-rules-3"
 
 
 def session_format(changes):
+    if any("gestures" in c["edit"] for c in changes):
+        return GESTURE_FORMAT
     if any({"order", "bypass"} & c.get("transform", {}).keys() for c in changes):
         return ORDER_FORMAT
     if any("family" in c.get("transform", {}) for c in changes):
@@ -72,6 +76,22 @@ def repair(changes, index, event=None, mode=None):
     return changes[:index] + [new] + changes[index+1:]
 
 
+def drop_step(changes, index, number):
+    """Remove one numbered gesture, preserving the saved binding and other fields."""
+    if not 0 <= index < len(changes):
+        raise ValueError("No such change")
+    old = changes[index]
+    edit = old["edit"].copy()
+    steps = edit.pop("gestures", [])
+    if not 1 <= number <= len(steps):
+        raise ValueError("No such timing step")
+    if len(steps) > 1:
+        edit["gestures"] = steps[:number-1] + steps[number:]
+    if edit.keys() == {"ref"} and "transform" not in old:
+        return repair(changes, index)
+    return changes[:index] + [dict(old, edit=edit)] + changes[index+1:]
+
+
 def require_clean(study):
     if study["after"]["issues"]:
         raise ValueError(study["after"]["issues"])
@@ -110,6 +130,8 @@ def validate_layer(changes):
                 raise ValueError
             if not isinstance(change["edit"].get("set", {}), dict):
                 raise ValueError
+            if "gestures" in change["edit"]:
+                validate_actions(change["edit"]["gestures"])
             if address(ref) in seen:
                 raise ValueError
             seen.add(address(ref))
@@ -197,7 +219,13 @@ class Project:
     def session_data(path):
         data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
         timing = None
-        if isinstance(data, dict) and data.get("format") == TIMED_FORMAT:
+        if isinstance(data, dict) and data.get("format") in (TIMED_FORMAT, GESTURE_FORMAT):
+            validate_layer(data.get("changes"))
+            ordered = session_format(data["changes"]) == GESTURE_FORMAT
+            if ordered != (data["format"] == GESTURE_FORMAT):
+                raise ValueError("Timing steps and session format disagree")
+            if ordered and set(data) == {"format", "project", "changes"}:
+                return data, None
             if set(data) != {"format", "project", "changes", "timing"} or not isinstance(data["timing"], dict):
                 raise ValueError("Invalid timeline session")
             timing = data["timing"]
@@ -214,16 +242,16 @@ class Project:
     def read(self, path):
         if path is None:
             return []
-        return self._read(json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields))
+        return self._read(self.session_data(path)[0])
 
     def _read(self, data):
-        formats = (FORMAT, RULE_FORMAT, FAMILY_FORMAT, ORDER_FORMAT, TIMED_FORMAT)
+        formats = (FORMAT, RULE_FORMAT, FAMILY_FORMAT, ORDER_FORMAT, TIMED_FORMAT, GESTURE_FORMAT)
         if not isinstance(data, dict) or data.get("format") not in formats:
             raise ValueError("Expected a review session with selection evidence")
         if data.get("project") != self.id:
             raise ValueError("Session belongs to another project")
         validate_layer(data.get("changes"))
-        if data["format"] == TIMED_FORMAT:
+        if data["format"] == TIMED_FORMAT or (data["format"] == GESTURE_FORMAT and "timing" in data):
             if not self.timing or data.get("timing") != self.timing:
                 raise ValueError("Open this session with its timeline")
         elif data["format"] != session_format(data["changes"]):
@@ -234,7 +262,9 @@ class Project:
         validate_layer(changes)
         data = dict(format=session_format(changes), project=self.id, changes=changes)
         if self.timing:
-            data.update(format=TIMED_FORMAT, timing=self.timing)
+            data["timing"] = self.timing
+            if data["format"] != GESTURE_FORMAT:
+                data["format"] = TIMED_FORMAT
         encoded = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False)
         with Path(path).open("x", encoding="utf-8") as target:
             target.write(encoded + "\n")
@@ -305,8 +335,12 @@ class Project:
                         e.update(edit=None, effective=e["inherited"], muted=False)
             plan({**after, "issues": []}, self.clock)
         errors = {address(issue["ref"]): issue["code"] for issue in after["issues"]}
+        reports = {address(e["ref"]): e["gestureReport"] for e in after["events"] if "gestureReport" in e}
         for check in result["checks"]:
-            check["code"] = errors.get(address(check["ref"]))
+            key = address(check["ref"])
+            check["code"] = errors.get(key)
+            if key in reports:
+                check["gestureReport"] = reports[key]
         if any("transform" in c for c in changes):
             apply_rules(self.rule_columns(changes, result), changes, result)
         return dict(**meta, changes=changes,

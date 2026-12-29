@@ -7,8 +7,9 @@ from pathlib import Path
 import subprocess
 
 from lab import address, beat, evaluate, read_edits
+from gestures import append_steps, gesture, parse_gesture, snapshot as timing_snapshot
 from pluck import plan
-from project import Project, TimelineError, repair, update
+from project import Project, TimelineError, drop_step, repair, update
 from timeline import markers, open_for_review, parse_position, position, review_reload
 from rules import editable_velocity, freeze_family, manual_base, without_rule
 from transport import Transport
@@ -53,6 +54,8 @@ class Study:
         self.saved = self.edit_state()
         self.draft = self.edit_base = self.command = self.drag = None
         self.binding_mode = None
+        self.keep_off = self.needs_freeze = False
+        self.gate_input = None
         self.message = ""
         self.quit = self.help = False
         self.span = min(16., float(self.length))
@@ -130,9 +133,10 @@ class Study:
         self.show_pending()
         self.message = "Reloaded · history reset"
 
-    def resolve_issue(self, index, drop, mode):
+    def resolve_issue(self, index, drop, mode, step=None):
         dest = None if drop else self.current
-        layer = repair(self.layer, index, dest, mode)
+        layer = (drop_step(self.layer, index, step) if step is not None
+                 else repair(self.layer, index, dest, mode))
         data = self.project.resolve(layer)
         if dest and data["checks"][index]["code"]:
             raise ValueError(data["checks"][index]["code"] + " · try explicit exact binding")
@@ -145,6 +149,8 @@ class Study:
         self.reveal()
         self.show_pending()
         self.message = "Dropped" if drop else "Bound to " + address(dest["ref"])
+        if step is not None:
+            self.message = f"Dropped step {step} · u undo"
 
     @property
     def current(self):
@@ -267,6 +273,37 @@ class Study:
         self.param = 0
         self.change(change)
 
+    def gate_key(self, key):
+        if key == "esc":
+            self.gate_input = None
+        elif key in ("\r", "\n"):
+            try:
+                action = parse_gesture("gate=" + self.gate_input)
+                if action["amount"]["num"] <= 0:
+                    raise ValueError
+            except ValueError:
+                raise ValueError("Enter a positive gate, e.g. 3/8") from None
+            self.change(append_steps(self.current, [action]))
+            self.gate_input = None
+        elif key in ("\x7f", "\b"):
+            self.gate_input = self.gate_input[:-1]
+        elif isinstance(key, str) and len(key) == 1 and key.isprintable():
+            self.gate_input += key
+
+    def reset_gate(self):
+        change = copy.deepcopy(self.current["edit"] or {"ref": self.current["ref"]})
+        if "duration" in change.get("set", {}):
+            del change["set"]["duration"]
+            if not change["set"]:
+                del change["set"]
+        # Restore duration inheritance without losing any onset movement.
+        moves = [dict(a, name="shift") for a in change.pop("gestures", []) if a["name"] != "setGate"]
+        if moves:
+            change["gestures"] = moves
+        if change != (self.current["edit"] or {"ref": self.current["ref"]}):
+            self.change(change)
+        self.needs_freeze = False
+
     def move(self, ticks, semitones):
         e = self.current
         start = beat(e["effective"]["at"]) + Fraction(ticks, 12)
@@ -274,17 +311,43 @@ class Study:
         if not (0 <= start < self.length and 0 <= key <= 127):
             self.message = "Outside score"
             return
-        change = copy.deepcopy(e["edit"] or {"ref": e["ref"]})
-        delta = start - beat(e["inherited"]["at"])
-        change.pop("shift", None)
-        if delta:
-            change["shift"] = {"num": delta.numerator, "den": delta.denominator}
+        locked = self.keep_off and ticks != 0
+        if self.project and ticks:
+            name = "shiftKeepOff" if locked else "shift"
+            change = append_steps(e, [gesture(name, Fraction(ticks, 12))])
+        else:
+            change = copy.deepcopy(e["edit"] or {"ref": e["ref"]})
+            if not self.project:
+                delta = start - beat(e["inherited"]["at"])
+                change.pop("shift", None)
+                if delta:
+                    change["shift"] = {"num": delta.numerator, "den": delta.denominator}
         change.pop("transpose", None)
         if "pitch" in change.get("set", {}):
             change["set"]["pitch"] = key
         elif key != e["inherited"]["pitch"]:
             change["transpose"] = key - e["inherited"]["pitch"]
         self.change(change)
+        self.needs_freeze |= locked
+
+    def finish_edit(self, key):
+        prior = "gestures" in (self.edit_base.current["edit"] or {})
+        if key in ("\r", "\n") and self.needs_freeze and not prior:
+            self.message = "S keep steps · F fixed gate · Esc cancel"
+            return
+        self.panel.stop_audition(self)
+        if key == "esc":
+            self.restore(self.draft)
+        else:
+            # Legacy Enter keeps the original shift / manual-duration behavior.
+            # Once opted into replay, an unrelated tweak must never flatten it.
+            if key == "F" or (key != "S" and not prior and self.current.get("gestureReport")):
+                self.change(timing_snapshot(self.current, self.note, []))
+            if self.edits() != self.draft[0]:
+                self.undo.append(self.draft)
+                self.redo.clear()
+        self.draft = self.edit_base = None
+        self.keep_off = self.needs_freeze = False
 
     def pan(self, start):
         self.start = max(0., min(start, float(self.length)-self.span))
@@ -333,6 +396,8 @@ class Study:
             self.message = str(exc)
 
     def save(self, root=None):
+        if self.draft is not None:
+            raise ValueError("Commit or cancel the draft before saving")
         root = root or Path(__file__).resolve().parents[2] / "out" / "sessions"
         root.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -366,7 +431,7 @@ class Study:
             if not self.project or self.result["issues"]:
                 raise ValueError("Requires a project without pending changes")
             self.panel.time_command(self, op, arg.strip())
-        elif op in ("nix", "tools", "tool", "rule", "rules", "members", "refresh",
+        elif op in ("nix", "tools", "tool", "rule", "rules", "members", "refresh", "gestures",
                     "order", "bypass", "enable", "why", "cache",
                     "select", "source", "line", "editor"):
             self.panel.command(self, op, arg.strip())
@@ -382,7 +447,7 @@ class Study:
             self.message = f"{label} {arg} · u undo"
         elif op == "reload":
             self.reload()
-        elif op in ("review", "candidate", "retarget", "drop"):
+        elif op in ("review", "candidate", "retarget", "drop", "dropstep"):
             args = arg.split()
             if not self.checks:
                 raise ValueError("No changes to review")
@@ -392,6 +457,10 @@ class Study:
                 raise ValueError("Unknown change number")
             if op == "review":
                 self.review = index
+            elif op == "dropstep":
+                if len(args) != 2:
+                    raise ValueError(":dropstep CHANGE STEP")
+                self.resolve_issue(index, True, None, int(args[1]))
             elif op == "candidate":
                 candidates = self.checks[index]["candidates"]
                 choice = int(args[1]) - 1 if len(args) > 1 else 0
@@ -488,6 +557,9 @@ class Study:
             self.review = None
             if key == "esc":
                 return
+        if self.gate_input is not None:
+            self.gate_key(key)
+            return
         if key == "\t":
             self.param = (self.param+1) % 3
             return
@@ -497,14 +569,14 @@ class Study:
         if self.draft is not None:
             if key in ("a", "b", " "):
                 self.panel.audition(self, key)
-            elif key in ("esc", "\r", "\n"):
-                self.panel.stop_audition(self)
-                if key == "esc":
-                    self.restore(self.draft)
-                elif self.edits() != self.draft[0]:
-                    self.undo.append(self.draft)
-                    self.redo.clear()
-                self.draft = self.edit_base = None
+            elif self.project and key == "k":
+                self.keep_off = not self.keep_off
+            elif self.project and key == "g":
+                self.gate_input = ""
+            elif self.project and key == "G":
+                self.reset_gate()
+            elif key in ("esc", "\r", "\n") or (key in ("S", "F") and self.current.get("gestureReport")):
+                self.finish_edit(key)
             elif key in ("up", "down", "\x7f", "\b"):
                 self.adjust({"up": 1, "down": -1}.get(key, 0))
             elif key == "p":
@@ -517,7 +589,7 @@ class Study:
             elif key in ("left", "right"):
                 self.move(1 if key == "right" else -1, 0)
             else:
-                self.message = "Enter commit · Esc cancel"
+                self.message = ("S keep steps · F fixed gate" if self.needs_freeze else "Enter commit") + " · Esc cancel"
             return
         if isinstance(key, tuple):
             kind, value = key

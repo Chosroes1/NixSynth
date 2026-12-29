@@ -34,6 +34,18 @@ let
   repaired = session.retarget moved saved "swing" target newTarget;
   args = { project = longer; session = saved; inherit catalog; };
   conflict = t: (head t.issues).code;
+  # A net shift of zero need not restore the original gate. A frozen
+  # snapshot can also hide an invalid intermediate step on a shorter source.
+  onY = on (e: e.ref == target);
+  right = onY (shift (fraction 1 12));
+  lock = ticks: onY (rule "shiftKeepOff" "lock" { by = fraction ticks 12; });
+  roundTrip = store [ right (lock (-1)) ];
+  frozen = store [ (onY (rule "setGate" "freeze" { value = fraction 11 24; })) ];
+  retry = project: data: load project (builtins.fromJSON
+    (session.encode { inherit project catalog; session = data; }));
+  shorter = phrase { gate = fraction 1 12; };
+  ordered = store [ (lock 1) fixed ];
+  snapshot = store [ right fixed ];
   # Cross a bar line and exchange chronological order without changing identity.
   bar = lib.line "chord" [
     (lib.chord { a = 60; b = 60; } lib.eighth)
@@ -49,6 +61,14 @@ let
   note = key: event: (trace cross (ref key event)).effective;
   identity = map (e: { inherit (e) ref origin; });
   checks = {
+    roundTripOld = timing (load old roundTrip) == timing (load old frozen)
+      && (timing (load old roundTrip)).off == fraction 23 24;
+    roundTripLonger = (timing (retry longer roundTrip)).off == fraction 13 12
+      && (timing (retry longer frozen)).off == fraction 23 24;
+    hiddenFailure = timing (load old ordered) == timing (load old snapshot)
+      && conflict (load shorter ordered) == "invalid-duration"
+      && (head (load shorter ordered).issues).id == "lock"
+      && (load shorter snapshot).issues == [];
     keepDuration = play [ (shift (fraction 1 6)) ] == input // { at = fraction 2 3; };
     keepOff = play [ keep ] == input // { at = fraction 2 3; duration = fraction 5 24; };
     order = (play [ keep half ]).duration == fraction 5 48
