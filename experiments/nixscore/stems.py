@@ -76,8 +76,8 @@ def peak_bound(stems):
     return float(total.max(initial=0))
 
 
-def group_voices(result, bpm, names):
-    voices, frames = pluck.plan(result, bpm)
+def group_voices(result, bpm, names, *, streaming=False):
+    voices, frames = pluck.plan(result, bpm, streaming=streaming)
     groups = {name: [] for name in sorted(set(names))}
     for voice, name in zip(voices, names, strict=True):
         if voice is not None:

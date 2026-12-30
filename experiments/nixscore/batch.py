@@ -4,7 +4,6 @@ from fractions import Fraction
 from evaluate import evaluate
 from expression import exact
 from lab import address, beat
-from pluck import plan
 from selection import describe_member, select_notes
 from tempo_map import rational
 
@@ -181,7 +180,7 @@ def resolve_batch(project, changes):
                 if not event["edit"]:
                     event["edit"] = dict(ref=event["ref"])
             candidate = dict(after, events=events)
-            plan(candidate, project.clock, annotate=True)
+            project.validate_voices(candidate)
         except (ValueError, OverflowError) as error:
             report.update(reason="invalid-batch", detail=str(error))
         else:

@@ -7,7 +7,7 @@ from lab import address, beat, evaluate, unique_fields
 from expression import validate_gain
 from gestures import validate_actions
 from pitch_motion import validate_edit
-from pluck import plan, RATE
+from pluck import plan, RATE, STREAM_EVENTS
 from mixgraph import MixGraph
 from tempo_map import TempoMap
 from rules import apply_rules, columns, matches, valid_spec
@@ -168,9 +168,12 @@ class TimelineError(ValueError):
 class Project:
     """Freeze the Nix source until an explicit reload. Layers carry no executable paths."""
 
-    def __init__(self, path, *, timing=None, patch=None, previous=None):
+    def __init__(self, path, *, timing=None, patch=None, previous=None, streaming=False):
+        self.streaming = streaming
         self.path = Path(path).resolve(strict=True)
         request = dict(path=str(self.path), rate=RATE)
+        if streaming:
+            request.update(maxEvents=STREAM_EVENTS)
         if timing is not None:
             request.update(timing=timing)
         if patch is not None:
@@ -233,7 +236,8 @@ class Project:
     def revise(self, patch):
         if not isinstance(patch, dict) or not patch:
             raise ValueError("Expected a nonempty timeline patch")
-        return Project(self.path, timing=self.timing, patch=patch, previous=self.snapshot)
+        return Project(self.path, timing=self.timing, patch=patch, previous=self.snapshot,
+                       streaming=self.streaming)
 
     @staticmethod
     def session_data(path):
@@ -252,11 +256,11 @@ class Project:
         return data, timing
 
     @classmethod
-    def open_session(cls, project, path):
+    def open_session(cls, project, path, *, streaming=False):
         if path is None:
-            return cls(project), []
+            return cls(project, streaming=streaming), []
         data, timing = cls.session_data(path)
-        instance = cls(project, timing=timing)
+        instance = cls(project, timing=timing, streaming=streaming)
         return instance, instance._read(data)
 
     def read(self, path):
@@ -325,6 +329,9 @@ class Project:
             rules[name]["values"][key] = self._manual_values[request]
         return rules
 
+    def validate_voices(self, result, *, annotate=True):
+        plan(result, self.clock, annotate=annotate, streaming=self.streaming)
+
     def resolve(self, changes):
         validate_layer(changes)
         if changes and "batch" in changes[-1]:
@@ -341,7 +348,7 @@ class Project:
         # A rejected change stays in the layer, never in the auditioned notes.
         # Validate the underlying sound even if a target is awaiting review.
         try:
-            plan({**after, "issues": []}, self.clock, annotate=True)
+            self.validate_voices({**after, "issues": []})
         except ValueError:
             if not changes:
                 raise
@@ -352,11 +359,11 @@ class Project:
             for e in after["events"]:
                 if e["edit"] and evidence[address(e["ref"])] != e["inherited"]:
                     try:
-                        plan(dict(after, issues=[], events=[e]), self.clock)
+                        self.validate_voices(dict(after, issues=[], events=[e]), annotate=False)
                     except ValueError as exc:
                         after["issues"].append(dict(ref=e["ref"], code="unplayable-edit", detail=str(exc)))
                         e.update(edit=None, effective=e["inherited"], muted=False)
-            plan({**after, "issues": []}, self.clock, annotate=True)
+            self.validate_voices({**after, "issues": []})
         errors = {address(issue["ref"]): issue["code"] for issue in after["issues"]}
         reports = {address(e["ref"]): e["gestureReport"] for e in after["events"] if "gestureReport" in e}
         for check in result["checks"]:
@@ -368,6 +375,6 @@ class Project:
             apply_rules(self.rule_columns(changes, result), changes, result)
             # A rule may silence an intervening attack and change a legato link.
             if any("playing" in e for e in after["events"]):
-                plan({**after, "issues": []}, self.clock, annotate=True)
+                self.validate_voices({**after, "issues": []})
         return dict(**meta, changes=changes,
                     before=getattr(self, "original", after), **result)

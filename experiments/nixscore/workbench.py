@@ -24,7 +24,9 @@ def parse_args():
     parser.add_argument("--session", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
     for command in ("inspect", "check", "review", "members", "diff", "cache"):
-        commands.add_parser(command)
+        op = commands.add_parser(command)
+        if command in ("inspect", "check"):
+            op.add_argument("--stream", action="store_true", help="Validate using streaming export limits")
     timing = commands.add_parser("timeline", help="Inspect or preview a JSON marker patch")
     timing.add_argument("--draft", help="JSON file or - for stdin")
     timing.add_argument("--repair", help="JSON choices for draft or session conflicts (file or -)")
@@ -72,6 +74,11 @@ def parse_args():
         if command == "midi":
             op.add_argument("--bend", action="store_true", help="Approximate pitch via channel bends (±2 st)")
         if command == "render":
+            op.add_argument("--stream", action="store_true", help="Export WAV in blocks, including long projects")
+            span = op.add_mutually_exclusive_group()
+            for unit in ("seconds", "beats", "frames"):
+                span.add_argument("--" + unit, nargs=2, metavar=("START", "STOP"),
+                                  help=f"With --stream, export [START, STOP) in {unit}. STOP may be end")
             op.add_argument("--bus", help="Render an active node or @track of an embedded mix")
     for command in ("edit", "retarget", "drop", "drop-step"):
         op = commands.add_parser(command)
@@ -233,7 +240,10 @@ def timeline_command(args):
 def dispatch(args):
     if args.command == "timeline":
         return timeline_command(args)
-    project, layer = Project.open_session(args.project, args.session)
+    streaming = getattr(args, "stream", False)
+    if args.command == "render" and not streaming and (args.seconds or args.beats or args.frames):
+        raise ValueError("Range export requires --stream")
+    project, layer = Project.open_session(args.project, args.session, streaming=streaming)
     study = project.resolve(layer)
     result = study["after"]
     events = result["events"]
@@ -423,6 +433,10 @@ def dispatch(args):
             if mix is None:
                 raise ValueError("--bus requires a project with an embedded mix")
             mix = mix.monitor(args.bus)
+        if streaming:
+            from stream_export import export
+            return export(result, project.clock, mix, args.output, seconds=args.seconds,
+                          beats=args.beats, indices=args.frames), 0
         return write_mix(study, args.output, mix), 0
     if command == "midi":
         from midi_export import write_midi

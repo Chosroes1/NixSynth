@@ -11,7 +11,7 @@ NixSynth 是一个运行在 Linux 上的声明式合成器和终端乐谱编辑�
 - **多音编辑**　[预览和弦转位、移调或乐句移位](docs/manual/batch.md)，一次撤销整组操作。改谱重开时可复核固定成员和生成来源。
 - **检查与导出**　通过命令行检查工程、比较修改，导出 WAV、MIDI 或离线对比试听页。
 
-工程支持固定 BPM，也能[设置渐快渐慢、弱起和中途换拍，修复标记冲突](docs/manual/timeline.md)，渲染上限为 60 秒（含乐器释放时间）。暂不支持录音、实时 MIDI 键盘输入或外部音频插件。
+工程支持固定 BPM，也能[设置渐快渐慢、弱起和中途换拍，修复标记冲突](docs/manual/timeline.md)。终端和默认渲染限 60 秒（含乐器释放时间）。可选[流式 WAV 导出](docs/manual/stream.md)支持最长 20 分钟的工程和指定范围试听。暂不支持录音、实时 MIDI 键盘输入或外部音频插件。
 
 ## 使用
 
@@ -24,6 +24,7 @@ NixSynth 是一个运行在 Linux 上的声明式合成器和终端乐谱编辑�
 | 检查工程 | `python -B experiments/nixscore/workbench.py 工程路径 check` |
 | 打开终端编辑器 | `python -B experiments/terminal/studio.py --project 工程路径` |
 | 导出音频 | `python -B experiments/nixscore/workbench.py 工程路径 render 新文件.wav` |
+| 导出长工程 | `python -B experiments/nixscore/workbench.py 工程路径 render 新文件.wav --stream` |
 
 随附的《欢迎来到月面旅行团》用 [Nix 乐谱](experiments/nixscore/examples/moon-tour/score.nix)定义九轨合奏、重复乐句和两种结尾。可直接打开工程，无需外部 MIDI。
 

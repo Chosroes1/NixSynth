@@ -17,7 +17,7 @@ NixSynth 是一个用 Nix 定义乐谱、乐器和混音的合成器。终端编
 
 工程入口是 `.nix` 文件，可以引用其他 Nix 模块和数据文件。会话是依赖原工程的 JSON 文件。归档可编辑工程时，应同时保留入口、引用文件和会话。WAV 保存最终声音，MIDI 保存可交换的演奏事件。
 
-工程可使用固定 BPM 或[全曲时间轴](manual/timeline.md)。乐谱及单音乐器尾音合计最长 60 秒，混音图另有延迟尾音限制。当前版本支持离线合成与终端试听，尚未实现录音、实时 MIDI 输入和外部插件宿主。
+工程可使用固定 BPM 或[全曲时间轴](manual/timeline.md)。终端与默认命令允许乐谱及单音乐器尾音合计最长 60 秒。[流式 WAV 导出实验](manual/stream.md)支持最长 20 分钟的工程，可按秒、拍或采样帧截取试听。混音图另有延迟尾音限制。当前版本支持离线合成与终端试听，尚未实现录音、实时 MIDI 输入和外部插件宿主。
 
 <a id="setup"></a>
 ## 2. 运行环境
@@ -211,6 +211,8 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 | WAV | 44.1 kHz、双声道、24 位 PCM。含混音图的工程可在输出路径后加 `--bus 节点名` 或 `--bus @轨道名` 导出指定信号 |
 | MIDI | 最多 16 轨，480 PPQ，保留可表示的速度、拍号、音高、时刻、力度与[CC64 踏板](manual/expression.md#midi-交换)。渐变按[时间误差预算](manual/timeline.md#范围与示例)拆成分段恒速。拍组和标记绑定保留在工程中。音色算法、效果和编辑关系只保存在工程中 |
 | `listen/listen.html` | 内嵌原版 A、修改版 B 及差分 B − A，按 `1`、`2`、`3` 切换 |
+
+长工程使用 `check --stream`、`inspect --stream` 和 `render 新文件.wav --stream`。例如在导出命令后加 `--seconds 58 64`，只写出第 58 秒到第 64 秒之间的声音。见[范围、音量与资源限制](manual/stream.md)。
 
 <a id="help"></a>
 ## 7. 故障排查

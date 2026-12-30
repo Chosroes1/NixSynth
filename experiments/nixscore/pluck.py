@@ -23,6 +23,13 @@ RATE = 44100
 RELEASE = Fraction(3, 10)
 SEED = 712
 
+# Only the opt-in block exporter accepts longer timelines. It still synthesizes
+# whole notes (including pedal and release), and keeps score metadata in memory.
+STREAM_EVENTS = 32768
+STREAM_SECONDS = 1200
+VOICE_SECONDS = 12
+TOTAL_VOICE_SECONDS = 7200
+
 
 def beats(q):
     return Fraction(q["num"], q["den"])
@@ -222,12 +229,15 @@ def voice_for(event, bpm, playing):
     return Voice(start, off, end, note, event["ref"], release-off, bool(playing and "legatoFrom" in playing))
 
 
-def plan(result, bpm, *, annotate=False):
+def plan(result, bpm, *, annotate=False, streaming=False):
     if result["issues"]:
         raise ValueError(result["issues"])
     voices = []
     length = frame(beats(result["length"]), bpm)
     events = result["events"]
+    if streaming and len(events) > STREAM_EVENTS:
+        raise ValueError(f"Streaming limited to {STREAM_EVENTS} events")
+    total = 0
     for event, playing in zip(events, phrasing(events), strict=True):
         voice = voice_for(event, bpm, playing)
         validate(voice.note, voice.ref, voice.off - voice.start)
@@ -237,9 +247,18 @@ def plan(result, bpm, *, annotate=False):
         if event["muted"]:
             voices.append(None)
             continue
+        if streaming:
+            size = voice.end - voice.start
+            if size > VOICE_SECONDS * RATE:
+                raise ValueError(f"Streaming voice exceeds {VOICE_SECONDS} s at {voice.ref}")
+            total += size
+            if total > TOTAL_VOICE_SECONDS * RATE:
+                raise ValueError(f"Streaming exceeds {TOTAL_VOICE_SECONDS} total voice seconds")
         voices.append(voice)
         length = max(length, voice.end)
-    if length > 60 * RATE:
+    if streaming and length > STREAM_SECONDS * RATE:
+        raise ValueError(f"Streaming timeline exceeds {STREAM_SECONDS} s")
+    if not streaming and length > 60 * RATE:
         raise ValueError("This offline study is limited to 60 s")
     return voices, length
 

@@ -49,6 +49,9 @@ let
       let note = (builtins.elemAt events row.index).value;
       in compute rules.${row.name} (note // { inherit (row) velocity; });
   in if timed.issues != [] then { inherit (timed) issues; }
+   # Reject excessive event lists before serializing the score and rule columns.
+   else if args ? maxEvents && builtins.length events > args.maxEvents
+   then throw "Streaming limited to ${toString args.maxEvents} events"
    else if builtins.isString request || !(request ? snapshot) then base // { inherit snapshot; }
    else if snapshot != request.snapshot then throw "Project changed on disk. Reload before changing rule inputs"
    else map manualValue request.inputs;
