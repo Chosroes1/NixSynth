@@ -4,6 +4,7 @@ let
   # JSON encodes the entire structured reference, including path boundaries.
   key = e: toJSON (e.ref or null);
   pitchEdit = import ./pitch_edit.nix;
+  expression = import ./expression.nix;
   numeric = x: isInt x || builtins.isFloat x;
   beat = x: isInt x || (isAttrs x && isInt (x.num or null)
     && isInt (x.den or null) && x.den > 0);
@@ -20,7 +21,7 @@ let
           value = (head matches).value;
           fields = edit.set or {};
           extra = allowed: attrs: filter (k: !(builtins.elem k allowed)) (attrNames attrs);
-          unknown = extra [ "ref" "set" "shift" "transpose" "mute" "pitchEdit" ] edit
+          unknown = extra [ "ref" "set" "shift" "transpose" "mute" "pitchEdit" "gainCurve" ] edit
             ++ extra [ "pitch" "duration" "params" "velocity" ] fields;
           pitch = edit.pitchEdit or {};
           pitchIssue = pitchEdit.issue value pitch;
@@ -33,6 +34,7 @@ let
         else if value.kind != "note" then issue "not-a-note"
         else if !(isAttrs fields && isAttrs (fields.params or {})
           && builtins.isBool (edit.mute or false)
+          && expression.validGain (edit.gainCurve or null)
           && isAttrs pitch && (!(edit ? pitchEdit) || (pitch != {}
             && extra [ "hz" "degrees" "cents" "motion" ] pitch == []
             && numeric (pitch.hz or 0) && numeric (pitch.cents or 0) && isInt (pitch.degrees or 0)
@@ -58,8 +60,11 @@ let
           edit = if hasAttr id byTarget && !(hasAttr id blocked) then head byTarget.${id} else null;
           inherited = event.value;
           set = edit.set or {};
+          gain = if edit ? gainCurve then {
+            touch = (inherited.touch or (expression.touch {})) // { gain = edit.gainCurve; };
+          } else {};
           effective = if edit == null then inherited
-            else pitchEdit.resolve (validateNote (inherited // set // {
+            else pitchEdit.resolve (validateNote (inherited // set // gain // {
               at = time.add inherited.at (edit.shift or 0);
               pitch = if edit ? transpose then inherited.pitch + edit.transpose else set.pitch or inherited.pitch;
               params = inherited.params // (set.params or {});

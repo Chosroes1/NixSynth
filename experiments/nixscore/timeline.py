@@ -215,7 +215,8 @@ def compare_time(project, current, layer, candidate, cursor):
             changes.append(dict(kind=kind, id=key, old=a, new=b))
 
     def notes(result, clock):
-        return {address(e["ref"]): (e["effective"], e["muted"], bounds(e["effective"], clock))
+        return {address(e["ref"]): (e["effective"], e["muted"], e.get("playing"),
+                                    bounds(e["effective"], clock, e.get("playing")))
                 for e in result["events"]}
 
     a, b = notes(current, project.clock), notes(after, candidate.clock)

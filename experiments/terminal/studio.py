@@ -10,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nixscore"))
 from lab import address, beat, display
-from pluck import RATE, bounds, synthesize
+from pluck import RATE, bounds, voice_for
 from model import Study, family
 from pitch_motion import fine_pitch, motion, offsets, onset_key
 from tuning import frequency
@@ -38,8 +38,8 @@ def grid_label(key):
     return f"+{cents:02}" if cents else pitch(round(key))
 
 
-def contour(note, bpm, positions):
-    start, off, _ = bounds(note, bpm)
+def contour(note, bpm, positions, playing=None):
+    start, off, _ = bounds(note, bpm, playing)
     elapsed = np.array([float(seconds(bpm, Fraction(str(q)))) for q in positions]) - start/RATE
     return note["pitch"] + offsets(motion(note), elapsed, (off-start)/RATE) / 100
 
@@ -117,7 +117,14 @@ def inspector(s, c, x, w):
     fixed = "duration" in (e["edit"] or {}).get("set", {})
     report = e.get("gestureReport")
     label = f"{len(report['steps'])} steps" if report else "fixed" if fixed else "inherited"
-    c.put(x+2, 5, f"off {beat(n['at']) + beat(n['duration'])}   {label}"[:w-4], SKY)
+    if "playing" in e:
+        play = e["playing"]
+        label = f"key↑ {beat(play['keyOff'])}  rel {beat(play['releaseAt'])}"
+        if "legatoFrom" in play:
+            label += " legato"
+    else:
+        label = f"off {beat(n['at']) + beat(n['duration'])}   {label}"
+    c.put(x+2, 5, label[:w-4], SKY)
     c.put(x+2, 6, "           Base    Now", FAINT)
     for j, name in enumerate(parameters(e)):
         def get(note):
@@ -137,7 +144,12 @@ def inspector(s, c, x, w):
         c.hits[x+3+i, 11] = ("pick", i/(bar-1))
     c.put(x+3+round((bar-1)*base["params"]["pick"]), 11, "○", SKY)
     c.put(x+3+round((bar-1)*n["params"]["pick"]), 11, "◆", GOLD)
-    if motion(n):
+    gain = n.get("touch", {}).get("gain")
+    if gain:
+        times, levels = zip(*gain)
+        values = np.interp(np.linspace(0, 1, w-10), times, levels)
+        c.put(x+2, 12, "Gain " + "".join("▁▂▃▄▅▆▇█"[round(v*7)] for v in values), MINT)
+    elif motion(n):
         rate, depth = motion(n)["vibrato"]
         label = f'{len(motion(n)["points"])} pts · vib {rate:g}Hz ±{depth:g}¢'
         c.put(x+2, 12, label[:w-4], SKY)
@@ -150,11 +162,16 @@ def scope(s, c, x, w, last):
     c.box(x, 14, w, last-13, "Attack · 12 ms", SKY)
     e = s.current
     samples = round(.012 * RATE)
-    def attack(n):
-        start, off, end = bounds(n, s.bpm)
-        return synthesize(n, e["ref"], off-start, end-start)[:samples, 0]
+    def attack(event):
+        voice = voice_for(event, s.bpm, event.get("playing"))
+        if voice.end - voice.start > 60*RATE:
+            return np.zeros(samples)
+        return voice.sound()[:samples, 0]
     if getattr(s, "_scope_event", None) is not e:
-        s._attacks = attack(e["inherited"]), attack(e["effective"])
+        base = dict(e, effective=e["inherited"])
+        if "playing" in e:
+            base = next(row for row in s.project.original["events"] if row["ref"] == e["ref"])
+        s._attacks = attack(base), attack(e)
         s._scope_event = e
     a, b = s._attacks
     c.put(x+2, 15, "┄ base", SKY)
@@ -273,7 +290,7 @@ def roll(s, c, w, last):
         head = "╴" if x < 7 else symbol
         if motion(n):
             positions = s.start + (np.arange(left, right)-7)*s.span/cols
-            keys = contour(n, s.bpm, positions)
+            keys = contour(n, s.bpm, positions, e.get("playing"))
             rows = middle - np.floor((keys - s.center)/s.scale + .5).astype(int)
             for col, y in enumerate(rows, left):
                 if top <= y <= bottom:
@@ -569,7 +586,10 @@ def draw(s,w,h):
         c.put(main,(last+2)//2,"⋮",FAINT)
     elif s.draft and s.project:
         at, gate = beat(s.note["at"]), beat(s.note["duration"])
-        c.put(1,h-3,f"@{at}  gate {gate}  off {at+gate}",GOLD)
+        label = f"@{at}  gate {gate}  off {at+gate}"
+        if "playing" in e:
+            label += f"  key↑ {beat(e['playing']['keyOff'])}"
+        c.put(1,h-3,label,GOLD)
     else:
         n = s.note
         value = (pitch(n["pitch"]),n["params"]["pick"],editable_velocity(e))[s.param]
@@ -586,6 +606,8 @@ def draw(s,w,h):
         commit = ("S keep  F fix gate" if s.needs_freeze else
                   "Enter keep  F freeze" if prior and e.get("gestureReport") else "Enter apply")
         mode = "KEEP OFF" if s.keep_off else "MOVE"
+        if s.keep_off and "playing" in e:
+            mode = "KEEP SCORE OFF"
         text = f"{mode}{dirty}  a/b  {commit}  Esc cancel"
         if w >= 70:
             text += "  S keep steps" if e.get("gestureReport") and not s.needs_freeze else "  ←→ 1/12  ↑↓ value"
@@ -608,7 +630,7 @@ def draw(s,w,h):
                 status += " " + str((pitch(s.note["pitch"]), s.note["params"]["pick"], editable_velocity(e))[s.param])
     if s.pitch_input is not None:
         value = s.pitch_input[-(w-14):]
-        status = s.message or f"Tune {value}▏ cents=25 glide=50 vib=5,10"
+        status = s.message or f"Tune {value}▏ cents=25 glide=50 vib=5,10 | gain=0:1,1:0"
     if s.gate_input is not None:
         status = f"Gate (q) {s.gate_input}▏  " + (s.message or "Enter set  Esc back")
     if s.project and not s.message and s.draft is None:

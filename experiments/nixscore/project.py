@@ -4,6 +4,7 @@ import json
 import re
 
 from lab import address, beat, evaluate, unique_fields
+from expression import validate_gain
 from gestures import validate_actions
 from pitch_motion import validate_edit
 from pluck import plan, RATE
@@ -14,7 +15,8 @@ from rules import apply_rules, columns, matches, valid_spec
 TIMED_FORMAT = "nixscore-timeline-1"
 GESTURE_FORMAT = "nixscore-gesture-study-1"
 PITCH_FORMAT = "nixscore-pitch-study-1"
-STUDIES = (GESTURE_FORMAT, PITCH_FORMAT)
+TOUCH_FORMAT = "nixscore-touch-study-1"
+STUDIES = (GESTURE_FORMAT, PITCH_FORMAT, TOUCH_FORMAT)
 FORMAT = "nixscore-review-1"
 RULE_FORMAT = "nixscore-rules-1"
 FAMILY_FORMAT = "nixscore-rules-2"
@@ -22,6 +24,8 @@ ORDER_FORMAT = "nixscore-rules-3"
 
 
 def session_format(changes):
+    if any("gainCurve" in c["edit"] for c in changes):
+        return TOUCH_FORMAT
     if any("pitchEdit" in c["edit"] for c in changes):
         return PITCH_FORMAT
     if any("gestures" in c["edit"] for c in changes):
@@ -135,6 +139,8 @@ def validate_layer(changes):
                 raise ValueError
             if not isinstance(change["edit"].get("set", {}), dict):
                 raise ValueError
+            if "gainCurve" in change["edit"]:
+                validate_gain(change["edit"]["gainCurve"])
             if "pitchEdit" in change["edit"]:
                 validate_edit(change["edit"]["pitchEdit"])
             if "gestures" in change["edit"]:
@@ -325,7 +331,7 @@ class Project:
         # A rejected change stays in the layer, never in the auditioned notes.
         # Validate the underlying sound even if a target is awaiting review.
         try:
-            plan({**after, "issues": []}, self.clock)
+            plan({**after, "issues": []}, self.clock, annotate=True)
         except ValueError:
             if not changes:
                 raise
@@ -340,7 +346,7 @@ class Project:
                     except ValueError as exc:
                         after["issues"].append(dict(ref=e["ref"], code="unplayable-edit", detail=str(exc)))
                         e.update(edit=None, effective=e["inherited"], muted=False)
-            plan({**after, "issues": []}, self.clock)
+            plan({**after, "issues": []}, self.clock, annotate=True)
         errors = {address(issue["ref"]): issue["code"] for issue in after["issues"]}
         reports = {address(e["ref"]): e["gestureReport"] for e in after["events"] if "gestureReport" in e}
         for check in result["checks"]:
@@ -350,5 +356,8 @@ class Project:
                 check["gestureReport"] = reports[key]
         if any("transform" in c for c in changes):
             apply_rules(self.rule_columns(changes, result), changes, result)
+            # A rule may silence an intervening attack and change a legato link.
+            if any("playing" in e for e in after["events"]):
+                plan({**after, "issues": []}, self.clock, annotate=True)
         return dict(**meta, changes=changes,
                     before=getattr(self, "original", after), **result)

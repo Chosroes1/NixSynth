@@ -21,6 +21,7 @@ nix eval --json --file tests/meter.nix
 nix eval --json --file tests/ramps.nix --apply "x: x.result"
 nix eval --json --file tests/tuning.nix
 nix eval --json --file tests/pitch.nix
+nix eval --json --file tests/expression.nix
 python -B -m unittest discover -s tests -v
 python -B -m unittest discover -s ../terminal -v
 if command -v node >/dev/null; then

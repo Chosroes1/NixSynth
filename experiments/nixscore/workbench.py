@@ -9,6 +9,7 @@ import tempfile
 
 import numpy as np
 
+from expression import amend_gain
 from lab import address, beat, changes, parse_shift, trace
 from pluck import compare, render, write_checked
 from production import INPUT_GAIN, Mixdown, project_pair, render_project
@@ -67,6 +68,7 @@ def parse_args():
             velocity.add_argument("--velocity", type=float)
             velocity.add_argument("--reset-velocity", action="store_true")
             op.add_argument("--pick", type=float)
+            op.add_argument("--gain-curve", metavar="X:Y,...|off|inherit")
             op.add_argument("--shift", type=parse_shift)
             op.add_argument("--mute", action=argparse.BooleanOptionalAction, default=None)
     draft = commands.add_parser("scratch")
@@ -104,7 +106,9 @@ def parse_args():
 
 def amend(args, event):
     edit = copy.deepcopy(event["edit"] or {"ref": event["ref"]})
-    if not args.reset_velocity and all(value is None for value in [args.pitch, args.transpose, args.velocity, args.pick,
+    if args.gain_curve is not None:
+        edit = amend_gain(edit, args.gain_curve)
+    elif not args.reset_velocity and all(value is None for value in [args.pitch, args.transpose, args.velocity, args.pick,
                                        args.shift, args.mute]):
         raise ValueError("Specify a changed field")
     fields = edit.setdefault("set", {})
@@ -220,7 +224,8 @@ def dispatch(args):
                     pendingFamilies=pending, **({"mix":project.mix.describe()} if project.mix else {}),
                     tracks=project.tracks, tools=project.tools, issues=result["issues"], events=[
                         dict(target=address(e["ref"]), source=project.sources.get(address(e["ref"])),
-                             muted=e["muted"], **e["effective"])
+                             muted=e["muted"], **e["effective"],
+                             **({"playing":e["playing"]} if "playing" in e else {}))
                         for e in sorted(events, key=lambda e: beat(e["effective"]["at"]))]), status
     if command == "check":
         report = dict(events=len(events), changes=len(layer), issues=result["issues"], pendingFamilies=pending)

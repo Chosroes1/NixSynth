@@ -98,6 +98,14 @@ def cache_lines(report):
     return lines
 
 
+def affected_notes(before, after, changed):
+    """A move, mute or velocity change can rearticulate the neighbors."""
+    previous = {address(e["ref"]): e.get("playing") for e in before.events}
+    affected = changed | {address(e["ref"]) for e in after.events
+                          if previous.get(address(e["ref"])) != e.get("playing")}
+    return (e for song in (before, after) for e in song.events if address(e["ref"]) in affected)
+
+
 class Panel:
     def __init__(self):
         self.mode = None
@@ -151,8 +159,7 @@ class Panel:
         if policy:
             changed = {row["target"] for row in report["diff"]
                        if row["changes"]["velocity"][0] != row["changes"]["velocity"][1]} or changed
-        affected = (e for song in (study, candidate) for e in song.events
-                    if address(e["ref"]) in changed)
+        affected = affected_notes(study, candidate, changed)
         self.start, self.window = audition_window(affected, study.bpm, study.length)
         study.player.pause()
         self.position = study.player.at
@@ -392,7 +399,7 @@ class Panel:
         if study.draft is not None:
             before, after = study.edit_base, study
             self.start, self.window = audition_window(
-                [before.current, after.current], study.bpm, study.length)
+                affected_notes(before, after, {address(after.current["ref"])}), study.bpm, study.length)
         else:
             before, after = study, self.candidate
         if key is not None:

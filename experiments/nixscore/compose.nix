@@ -1,6 +1,7 @@
 # Optional authoring helpers. Every phrase is an ordinary score.nix value.
 let
   s = import ./score.nix;
+  expression = import ./expression.nix;
   inherit (s) time;
   inherit (builtins) attrNames concatMap deepSeq div elemAt foldl' genList length map
     stringLength substring;
@@ -126,14 +127,16 @@ let
       part = key:
         let t = tracks.${key};
             voice = t.instrument or (instrument "pluck" {});
-        in s.place key (s.mapNotes "track" (v: v // {
+            pedal = if t ? sustainPedal then { sustainPedal = expression.pedal t.sustainPedal; } else {};
+        in builtins.deepSeq pedal (s.place key (s.mapNotes "track" (v: v // pedal // {
           track = key;
           engine = voice.engine;
           params = { pick = 0.24; pan = 0; decay = 0.3; } // voice.params // v.params;
           velocity = v.velocity or 0.7;
-        }) t.score);
+        }) t.score));
     in s.par (map part (attrNames tracks));
 in s // {
+  inherit (expression) touch;
   inherit located pitches line note rest chord rhythm pulses occurrence project instrument;
   # Sample a waveshaper over [-1,1], including both endpoints and zero.
   transfer = count: f:

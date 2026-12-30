@@ -7,6 +7,7 @@ from io import BytesIO
 import mido
 
 from midi_check import ticks, verify
+from expression import exact, phrasing
 import midi_bend
 from pitch_motion import motion, validate_range
 from tuning import midi_key, tuned
@@ -94,7 +95,8 @@ def event_error_us(midi, clock):
         elapsed += event.time * period
         if event.type == "set_tempo":
             period = event.tempo
-        elif event.type in ("note_on", "note_off", "end_of_track"):
+        elif (event.type in ("note_on", "note_off", "end_of_track")
+              or event.type == "control_change" and event.control == 64):
             expected = clock.seconds(Fraction(tick, midi.ticks_per_beat))*1000000
             worst = max(worst, abs(Fraction(elapsed, midi.ticks_per_beat)-expected))
     return float(worst)
@@ -155,7 +157,8 @@ def performance(study, *, bend=False):
     bent = set()
     omitted = set()
     silent = 0
-    for item in result["events"]:
+    pedals = {}
+    for item, playing in zip(result["events"], phrasing(result["events"]), strict=True):
         note, ref = item["effective"], item["ref"]
         if item["muted"] or note["velocity"] == 0:
             silent += 1
@@ -163,6 +166,20 @@ def performance(study, *, bend=False):
         name = note.get("track", ref["pattern"])
         if name not in channels:
             raise ValueError(f"No MIDI channel for {name}")
+        unsupported = []
+        if "touch" in note:
+            touch = note["touch"]
+            if touch["gain"] is not None:
+                unsupported.append("per-note gain")
+            if touch["legato"]:
+                unsupported.append("legato")
+            if rational(touch["hold"]) != 1:
+                omitted.add("notated duration before key hold")
+        pedal = note.get("sustainPedal")
+        if pedals.setdefault(name, pedal) != pedal:
+            raise ValueError(f"Inconsistent sustain pedal on MIDI track {name}")
+        if unsupported:
+            raise ValueError(f"Unsupported MIDI {', '.join(unsupported)} at {ref}. Use WAV")
         if motion(note):
             if not bend:
                 raise ValueError(f"Unrepresentable pitch motion at {ref}. Use WAV or midi --bend")
@@ -181,7 +198,7 @@ def performance(study, *, bend=False):
         if not 0 < note["velocity"] <= 1:
             raise ValueError(f"Unrepresentable velocity at {ref}")
         start = ticks(note["at"], PPQ)
-        end = start + ticks(note["duration"], PPQ)
+        end = ticks(playing["keyOff"], PPQ) if playing else start + ticks(note["duration"], PPQ)
         velocity = max(1, round(note["velocity"] * 127))
         if bend:
             rows[name].append((start, end, velocity, note, ref))
@@ -192,6 +209,17 @@ def performance(study, *, bend=False):
 
     midi = mido.MidiFile(type=1, ticks_per_beat=PPQ)
     stop = max(span, max((at for track in events.values() for at, _, _ in track), default=0))
+    controls = {}
+    for name, pedal in pedals.items():
+        if pedal is None:
+            continue
+        if name in bent:
+            raise ValueError(f"Channel bend would retune sustained keys on {name}. Use WAV")
+        if channels[name] == 9:
+            raise ValueError("Sustain pedal on percussion channel 10 requires explicit routing")
+        controls[name] = [(ticks(exact(rational(at)), PPQ), value) for span_q in pedal["spans"]
+                          for at, value in zip(span_q, (127, 0))]
+        stop = max(stop, controls[name][-1][0])
     markers, timing = conductor(study, span, stop)
     midi.tracks.append(markers)
     if "timeline" in study:
@@ -210,8 +238,15 @@ def performance(study, *, bend=False):
             continue
         active = set()
         last = 0
-        # Release before retrigger at the same tick. Refuse ambiguous unisons.
-        for at, velocity, pitch in sorted(notes):
+        # At one tick: pedal, key-up, retrigger. The pedal uses [down, up).
+        messages = [(at, 1, velocity, pitch) for at, velocity, pitch in notes]
+        messages.extend((at, 0, value, None) for at, value in controls.get(name, []))
+        for at, is_note, velocity, pitch in sorted(messages):
+            if not is_note:
+                track.append(mido.Message("control_change", channel=channels[name],
+                                          control=64, value=velocity, time=at-last))
+                last = at
+                continue
             if velocity:
                 if pitch in active:
                     raise ValueError(f"Overlapping MIDI pitch {pitch} in {name} at tick {at}")
@@ -227,6 +262,9 @@ def performance(study, *, bend=False):
     report = dict(ppq=PPQ, **timing, channels=channels,
                   notes=sum(map(len, events.values())) // 2, skippedSilent=silent,
                   omitted=sorted(omitted) + ["identity", "transforms", "edit layer", "release tail"])
+    if controls:
+        report["sustainCC64"] = {name: [dict(tick=tick, value=v) for tick, v in pairs]
+                                 for name, pairs in controls.items()}
     if bent:
         report["bendApproximation"] = approximation
     return midi, report

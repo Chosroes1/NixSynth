@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from lab import address, beat, evaluate, read_edits
+from expression import amend_gain
 from gestures import append_steps, gesture, parse_gesture, snapshot as timing_snapshot
 from pluck import plan
 from pitch_motion import amend_pitch, fine_pitch, nudge, onset_key, toggle_anchor
@@ -263,8 +264,14 @@ class Study:
         if key == "esc":
             self.pitch_input = None
         elif key in ("\r", "\n"):
-            self.change(amend_pitch(self.current, self.pitch_input.split()))
-            self.param = 0
+            tokens = self.pitch_input.split()
+            if len(tokens) == 1 and tokens[0].startswith("gain="):
+                edit = self.current["edit"] or {"ref": self.current["ref"]}
+                self.change(amend_gain(edit, tokens[0][5:]))
+                self.param = 2
+            else:
+                self.change(amend_pitch(self.current, tokens))
+                self.param = 0
             self.pitch_input = None
         elif key in ("\x7f", "\b"):
             self.pitch_input = self.pitch_input[:-1]

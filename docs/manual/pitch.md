@@ -63,7 +63,7 @@ python -B experiments/terminal/studio.py --project "$p" --session "$d/edit.json"
 
 先调低音量。在浏览器打开生成的 `listen/listen.html`，按 1、2 对听第 2–4 秒。第一版平滑下弯再返回，第二版叠加颤音。按 3 听差分，留意变化是否只落在第二个音及其尾部。终端重开时选中已修改的音，按两次 `V`，再按 `i`、`t`，输入 `vib=5,30` 并按 Enter。用 `a`、`b` 判断加深颤音后能否仍听清下弯的方向。
 
-含逐音音高修改的会话保存为 `nixscore-pitch-study-1`，可同时保留时间步骤、时间轴和力度规则。只改原谱或移除所有音高覆盖后继续沿用其他适用格式。旧 `edit --pitch`、`--transpose` 对调律音仍报告 `tuned-pitch-edit`。在新旧操作之间切换请先用 `anchor=inherit` 清除基准。
+当会话也含有[局部强弱曲线](expression.md)时，保存为 `nixscore-touch-study-1`。其余含逐音音高修改的会话保存为 `nixscore-pitch-study-1`，可同时保留时间步骤、时间轴和力度规则。只改原谱或移除所有音高覆盖后继续沿用其他适用格式。旧 `edit --pitch`、`--transpose` 对调律音仍报告 `tuned-pitch-edit`。在新旧操作之间切换请先用 `anchor=inherit` 清除基准。
 
 - 默认 `follow` 先检查事件身份。具名实例换调律后，音分随原谱移动，固定 Hz 保持原值。音级偏移可跟随基音和原音级。音阶种类、周期、等分数或表格变化会触发 `changed-scale`。找不到直接音阶来源时报告 `missing-scale`。
 - `--mode exact` 复核完整继承快照。身份复用、快照变化、音域越界等冲突会暂停试听和导出。用 `review` 查看，核对后 `retarget` 或 `drop`，也可在终端用 `:review N`、`:retarget N`、`:drop N`。丢弃整条修改会同时移除该实例的其他手调。

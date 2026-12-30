@@ -13,6 +13,7 @@ import numpy as np
 import soundfile as sf
 
 import graph
+from expression import phrasing, shape
 from pitch_motion import motion, oscillator, validate_range
 from tuning import frequency, validate_tuning
 from tempo_map import TempoMap, clock_for
@@ -34,13 +35,23 @@ def frame(at, bpm):
     return round(at * 60 * RATE / bpm)
 
 
-def bounds(note, bpm):
+def frame_bounds(note, bpm, playing):
     start = beats(note["at"])
-    end = start + beats(note["duration"])
+    if playing is None and ("touch" in note or "sustainPedal" in note):
+        playing, = phrasing([dict(effective=note, muted=False)])
+    off = beats(playing["keyOff"]) if playing else start + beats(note["duration"])
+    end = beats(playing["releaseAt"]) if playing else off
     release = note["params"].get("release", float(RELEASE))
     if type(release) not in (int, float) or not .01 <= release <= 4:
         raise ValueError("Expected 0.01 to 4 seconds of release")
-    return frame(start, bpm), frame(end, bpm), frame(end, bpm) + round(release * RATE)
+    release_at = frame(end, bpm)
+    return frame(start, bpm), frame(off, bpm), release_at, release_at + round(release * RATE)
+
+
+def bounds(note, bpm, playing=None):
+    """Compatibility view. Pass the resolved playing row for linked notes."""
+    start, off, _, end = frame_bounds(note, bpm, playing)
+    return start, off, end
 
 
 def validate(note, ref, gate):
@@ -84,20 +95,23 @@ def validate(note, ref, gate):
     validate_range(note, ref)
 
 
-def synthesize(note, ref, gate, size):
+def synthesize(note, ref, gate, size, *, sustain=0, joined=False):
+    """Gate ends at key-up. Sustain delays the instrument's release only."""
     validate(note, ref, gate)
     params = note["params"]
     pick, pan, decay = params["pick"], params["pan"], params["decay"]
     freq = frequency(note)
     cycles, peak_hz = oscillator(note, gate, size, RATE)
+    points = note.get("touch", {}).get("gain")
     if note.get("engine") == "graph":
-        dry, left, right = graph.execute(params, RATE, gate, size, freq, cycles=cycles)
+        dry, left, right = graph.execute(params, RATE, gate+sustain, size, freq, cycles=cycles)
         stereo = (1-pick) * dry[:, None] + pick * np.column_stack((left, right))
         # Leave gain fixed across A/B. Fade the truncated feedback tail.
         tail = min(size, round(.005*RATE))
         stereo[-tail:] *= np.linspace(1, 0, tail)[:, None]
         angle = (pan + 1) * np.pi / 4
-        return stereo * note["velocity"] * np.array([np.cos(angle), np.sin(angle)])
+        stereo = stereo * note["velocity"] * np.array([np.cos(angle), np.sin(angle)])
+        return shape(stereo, points, gate, joined, RATE)
     t = np.arange(size) / RATE
     # Per-event noise stays unchanged if unrelated voices are added or reordered.
     identity = json.dumps([SEED, ref], sort_keys=True).encode()
@@ -132,7 +146,8 @@ def synthesize(note, ref, gate, size):
                 weight *= 1 if n % 2 else .18
             phase = 2 * np.pi * partial * t if cycles is None else 2 * np.pi * n * stretch * cycles
             wave += weight * np.sin(phase) * np.exp(-t * (1 + 0.19 * n) / decay)
-        wave += 0.075 * noise * np.exp(-t / 0.004)
+        if not joined:
+            wave += 0.075 * noise * np.exp(-t / 0.004)
     else:
         # Percussion shares the same time, identity and level contracts.
         # For these voices the pick control sets the amount of transient.
@@ -153,15 +168,23 @@ def synthesize(note, ref, gate, size):
     if attack:
         wave *= 1 - np.exp(-t / attack)
     tau = params["release"]/8 if "release" in params else .038
-    wave[gate:] *= np.exp(-t[:size - gate] / tau)
-    wave[-256:] *= np.linspace(1, 0, 256)
-    # Equal energy for changes of pick position at fixed gate and velocity.
-    rms = np.sqrt(np.mean(wave**2))
+    tail = np.exp(-t[:size - gate - sustain] / tau)
+    fade = np.linspace(1, 0, 256)
+    # Normalize against the same key with the pedal up. A future pedal
+    # release must not rescale the attack or cancel a quiet gain curve.
+    reference = wave[:-sustain].copy() if sustain else wave
+    reference[gate:] *= tail
+    reference[-256:] *= fade
+    if sustain:
+        wave[gate+sustain:] *= tail
+        wave[-256:] *= fade
+    rms = np.sqrt(np.mean(reference**2))
     if rms < 1e-12:
         raise ValueError(f"No audible partials at {ref}")
     wave *= 0.14 * note["velocity"] / rms
     angle = (pan + 1) * np.pi / 4
-    return wave[:, None] * np.array([np.cos(angle), np.sin(angle)])
+    stereo = wave[:, None] * np.array([np.cos(angle), np.sin(angle)])
+    return shape(stereo, points, gate, joined, RATE)
 
 
 @dataclass(frozen=True)
@@ -171,34 +194,51 @@ class Voice:
     end: int
     note: dict
     ref: dict
+    sustain: int = 0
+    joined: bool = False
+
+    @property
+    def release(self):
+        return self.off + self.sustain
 
     def inputs(self):
-        # Absolute position only matters through the two rounded endpoints.
+        # Include key-up separately even when the pedal fixes the same end.
         pitch = frequency(self.note)
         if motion(self.note):
             pitch = (pitch, json.dumps(motion(self.note), sort_keys=True))
         return (self.ref, self.note.get("engine", "pluck"),
                 pitch, self.note["velocity"], self.note["params"],
-                self.off - self.start, self.end - self.start)
+                self.off - self.start, self.end - self.start, self.sustain, self.joined,
+                self.note.get("touch", {}).get("gain"))
 
     def sound(self):
-        return synthesize(self.note, self.ref, self.off - self.start, self.end - self.start)
+        return synthesize(self.note, self.ref, self.off - self.start, self.end - self.start,
+                          sustain=self.sustain, joined=self.joined)
 
 
-def plan(result, bpm):
+def voice_for(event, bpm, playing):
+    note = event["effective"]
+    start, off, release, end = frame_bounds(note, bpm, playing)
+    return Voice(start, off, end, note, event["ref"], release-off, bool(playing and "legatoFrom" in playing))
+
+
+def plan(result, bpm, *, annotate=False):
     if result["issues"]:
         raise ValueError(result["issues"])
     voices = []
     length = frame(beats(result["length"]), bpm)
-    for event in result["events"]:
-        note = event["effective"]
-        start, off, end = bounds(note, bpm)
-        validate(note, event["ref"], off - start)
+    events = result["events"]
+    for event, playing in zip(events, phrasing(events), strict=True):
+        voice = voice_for(event, bpm, playing)
+        validate(voice.note, voice.ref, voice.off - voice.start)
+        if annotate and playing:
+            event["playing"] = dict(playing, frames=dict(start=voice.start, keyOff=voice.off,
+                                                         releaseAt=voice.release, end=voice.end))
         if event["muted"]:
             voices.append(None)
             continue
-        voices.append(Voice(start, off, end, note, event["ref"]))
-        length = max(length, end)
+        voices.append(voice)
+        length = max(length, voice.end)
     if length > 60 * RATE:
         raise ValueError("This offline study is limited to 60 s")
     return voices, length

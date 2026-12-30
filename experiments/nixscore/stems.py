@@ -1,4 +1,5 @@
 """Player-independent, in-memory stereo preview. One score or one A/B pair."""
+from collections import namedtuple
 from dataclasses import dataclass
 import json
 from time import perf_counter
@@ -9,15 +10,17 @@ import pluck
 from lab import beat
 
 
+FIELDS = ("identity", "start", "gate", "release", "engine", "pitch", "velocity", "params",
+          "sustain", "legato", "gain")
+Signature = namedtuple("Signature", FIELDS)
+
+
 def signature(voice):
     # Capture mutable metadata by value. Frame positions are absolute within a
     # stem, whereas Voice.inputs() describes the isolated waveform.
-    ref, engine, hz, velocity, params, gate, size = voice.inputs()
-    return (json.dumps(ref, sort_keys=True), voice.start, gate, size - gate,
-            engine, hz, velocity, json.dumps(params, sort_keys=True))
-
-
-FIELDS = ("identity", "start", "gate", "release", "engine", "pitch", "velocity", "params")
+    ref, engine, hz, velocity, params, gate, size, sustain, joined, gain = voice.inputs()
+    return Signature(json.dumps(ref, sort_keys=True), voice.start, gate, size - gate - sustain,
+                     engine, hz, velocity, json.dumps(params, sort_keys=True), sustain, joined, json.dumps(gain))
 
 
 @dataclass(eq=False, frozen=True)
@@ -110,8 +113,8 @@ def changed_window(old, inputs):
     while right < common - left and old[-1-right] == inputs[-1-right]:
         right += 1
     changed = old[left:len(old)-right] + inputs[left:len(inputs)-right]
-    start = min((row[1] for row in changed), default=0)
-    end = max((row[1]+row[2]+row[3] for row in changed), default=0)
+    start = min((row.start for row in changed), default=0)
+    end = max((row.start + row.gate + row.sustain + row.release for row in changed), default=0)
     return start, end
 
 

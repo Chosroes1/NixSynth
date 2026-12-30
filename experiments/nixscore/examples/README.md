@@ -15,6 +15,7 @@
 | Sketch · Curves | [速度与自动化工程](timeline/curves.nix)，比较按拍和按秒的速度渐变、控制点和插值，见[实验记录](../../../docs/experiments/013-curves.md) |
 | Still Water | [十二平均律](tuning/project.nix)与[纯律](tuning/pure.nix)大三度，末尾与 550 Hz 参考音叠加。见[调律手册](../../../docs/manual/tuning.md) |
 | Silver Thread | [逐音曲线工程](tuning/motion.nix)，比较滑音、弯音和颤音，见[终端编辑和 MIDI 近似](../../../docs/manual/pitch.md) |
+| After Rain | [完整工程](touch/project.nix)、[对照](touch/plain.nix)、[MIDI 交换版](touch/pedal.nix)，比较[逐音强弱、连奏和延音踏板](../../../docs/manual/expression.md) |
 | Group Pulses | [四小节节奏](timeline/groups.nix)，修改 7/8 的分组时重新生成音符，见[时间轴手册](../../../docs/manual/timeline.md) |
 | Cut and Count | [节奏工程](timeline/accents.nix)，用弱起、短小节、固定换拍点和嵌套分组生成重音，见[实验记录](../../../docs/experiments/013-meter.md) |
 | Estuary | [八轨编排](estuary/song.nix)、[Enamel 版本](estuary/production.nix)、[Swing 原谱与反馈](onset/original.nix)、[Swing 版本](onset/estuary.nix)，用于多轨试听、[起音对照](../../../docs/experiments/008-onset.md)和缓存验证 |

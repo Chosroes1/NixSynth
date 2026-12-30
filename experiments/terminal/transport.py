@@ -34,7 +34,7 @@ def audition_window(events, bpm, length):
     # audible voice can extend the preview beyond the score.
     ends = []
     for e in events:
-        end = bounds(e["effective"], bpm)[2]
+        end = bounds(e["effective"], bpm, e.get("playing"))[2]
         ends.append(min(score_end, end) if e["muted"] else end)
     tail = max(ends)
     end = max(tail, min(score_end, frame(score_position(bpm, Fraction(tail, RATE)) + context, bpm)))
