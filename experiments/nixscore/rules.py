@@ -20,9 +20,12 @@ def valid_family(scope):
             and all(isinstance(scope[k], str) and scope[k] for k in ("track", "pattern", "event")))
 
 
-def family_of(event, mode):
+def family_of(event, mode=None):
     ref = event["ref"]
-    return dict(track=event["inherited"]["track"], pattern=ref["pattern"], event=ref["event"], mode=mode)
+    scope = dict(track=event["inherited"]["track"], pattern=ref["pattern"], event=ref["event"])
+    if mode is not None:
+        scope["mode"] = mode
+    return scope
 
 
 def matches(scope, event):

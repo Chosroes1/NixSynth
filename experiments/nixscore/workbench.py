@@ -15,6 +15,7 @@ from pluck import compare, render, write_checked
 from production import INPUT_GAIN, Mixdown, project_pair, render_project
 from project import Project, TimelineError, drop_step, repair, require_clean, select, update
 from rules import freeze_family, velocity_path, without_rule
+from selection import describe_member, select_notes
 
 
 def parse_args():
@@ -30,6 +31,17 @@ def parse_args():
     timing.add_argument("--cursor", type=parse_shift, default=parse_shift("0"))
     timing.add_argument("--save", type=Path)
     commands.add_parser("trace").add_argument("target")
+    notes = commands.add_parser("select", help="Inspect notes matching all supplied criteria")
+    time = notes.add_mutually_exclusive_group()
+    time.add_argument("--at", type=parse_shift, metavar="Q", help="Exact effective onset in beats")
+    time.add_argument("--chord", metavar="TARGET", help="Same effective onset as this note")
+    time.add_argument("--range", dest="span", type=parse_shift, nargs=2, metavar=("START", "END"),
+                      help="Effective onsets in [START, END) beats")
+    notes.add_argument("--track")
+    notes.add_argument("--pattern")
+    notes.add_argument("--occurrence")
+    notes.add_argument("--identity", choices=["named", "ordinal", "slot", "beat", "unverified"])
+    notes.add_argument("--family", metavar="TARGET", help="Same track, pattern and event name")
     pitch = commands.add_parser("pitch", help="Preview a tuning anchor and/or pitch motion")
     pitch.add_argument("target")
     pitch.add_argument("assignments", nargs="+", metavar="cents=N|hz=N|degrees=N|glide=C|bend=Q:C,...|vib=HZ,C")
@@ -217,6 +229,13 @@ def dispatch(args):
     pending = [name for name, group in memberships.items() if group["pending"]]
     if command == "members":
         return memberships, status
+    if command == "select":
+        query, selected = select_notes(events, at=args.at, chord=args.chord, span=args.span,
+                                       track=args.track, pattern=args.pattern, occurrence=args.occurrence,
+                                       identity=args.identity, family=args.family)
+        return dict(id=project.id, query=query, count=len(selected),
+                    members=[describe_member(e) for e in selected],
+                    issues=result["issues"], pendingFamilies=pending), status
     if command == "inspect":
         return dict(title=project.title, id=project.id, bpm=project.bpm, length=result["length"],
                     **({"timeline": project.timeline} if project.timeline else {}),

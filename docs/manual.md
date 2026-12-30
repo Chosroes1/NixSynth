@@ -145,6 +145,22 @@ Enter 将编辑提交到当前会话。`:w` 在 `out/sessions/` 中新建 JSON �
 
 音高、力度、时值和起音的组合变换可以直接写入 Nix 工程，见[乐谱变换](manual/score.md#variation)、[时值规则](experiments/007-articulation.md)和[起音规则](experiments/008-onset.md)。早期独立实验的 `onset-study-1` 等文件依赖各自的函数表，不能直接传给普通工程。当前 `gesture` 保存的 `nixscore-gesture-study-1` 支持普通工程的 `--session`。
 
+### 命令行只读选区
+
+从 `inspect` 复制事件地址。以下用 ChatGPT（Codex）原创的 Sketch 查同刻音、乐句内的音和同源实例。可在 `select` 前加 `--session 会话路径`。
+
+```sh
+cli=experiments/nixscore/workbench.py
+p=experiments/nixscore/examples/sketch.nix
+python -B "$cli" "$p" select --chord bells/a/water/left
+python -B "$cli" "$p" select --range 1/2 2 --track bells --occurrence a
+python -B "$cli" "$p" select --family bells/a/water/left
+```
+
+`--chord 地址` 取该音的生效起音，第一条等同于 `--at 1`。`--range 起 终` 只看起音，含起点、排除终点。三者至多选一个，默认跨轨。可叠加 `--track`、`--pattern`、`--occurrence`、`--identity` 和 `--family 地址`，同时满足才入选。至少给一个条件。最后一条选出同轨、同原型、同事件名的三次演奏，包括移调的一次。
+
+`query` 列出条件，`members` 保留静音音符和同刻同音的独立地址。用 `target` 继续查 `trace`。有会话冲突时检查 `issues` 和退出码。选区仅反映本次求值，详见[选区实验](experiments/017-selection.md)。
+
 <a id="export"></a>
 ## 6. 会话与导出
 
