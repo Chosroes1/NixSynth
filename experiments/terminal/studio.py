@@ -406,6 +406,8 @@ HELP = [
     ":reload · :review N · :candidate N K",
     ":retarget N [exact|follow] · :drop N",
     "m mark · :select track/siblings/all/clear",
+    ":batch invert up chord · :batch transpose 2",
+    ":batch shift 1/3 range 0 2 · :batch · :unbatch",
     ":nix · :tools · :tool NAME · :editor",
     ":rules · :rule NAME · :unrule NAME",
     ":rule NAME family · :members",
@@ -640,7 +642,10 @@ def draw(s,w,h):
         pending = [k for k, v in s.result.get("memberships", {}).items() if v["pending"]]
         if pending:
             status = f":members · :refresh {pending[0]} · :freeze {pending[0]}"
-    if s.result["issues"] and not s.message:
+    if "batch" in s.result and not s.message:
+        label = "Fixed" if s.result["batch"]["applied"] else "Blocked"
+        status = f"{label} · :batch review · :unbatch remove"
+    elif s.result["issues"] and not s.message:
         index = next(i for i, item in enumerate(s.checks, 1) if item["code"])
         status = f":retarget {index} to selection · :drop {index}"
     if s.command is not None:

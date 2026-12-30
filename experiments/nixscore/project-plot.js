@@ -59,6 +59,11 @@ if (swing) {
     row.textContent = (index ? "B　" : "A　") + describe(path[0].input) + " → " + steps.join(" → ");
     document.querySelector(".trace").appendChild(row);
   }
+} else if (data.action === "batch") {
+  $("mode0").textContent = "A　操作前";
+  $("mode1").textContent = "B　操作后";
+  document.querySelector("main > p").textContent =
+    "橙色标出固定选区，包括转位时保持原音高的成员。卷帘显示 B 版，两版都保留原有手调。";
 } else if (data.action === "refresh") {
   document.querySelector("header span").textContent = "◆ NIXSYNTH / 03";
   document.querySelector("main > p").textContent =

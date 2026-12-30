@@ -44,7 +44,10 @@ def write_page(directory, study, stats, *, project=True, targets=None, action=No
             data["signatures"] = study["timeline"]["signatures"]
             if "beforeTimeline" in study:
                 data["fields"].append("timeline")
-        if targets is not None:
+        if action == "batch":
+            op = study["after"]["batch"]["operation"]
+            data.update(action=action, fields=["at" if "shift" in op else "pitch"])
+        elif targets is not None:
             data.update(action=action, fields=["duration" if action in ("gate-order", "swing") else "velocity"])
             if action != "refresh" and edited:
                 first = edited[0]

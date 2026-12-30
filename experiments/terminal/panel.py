@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 
+from batch import operation, preview_batch
 from lab import address, display
 from rules import velocity_path
 from scratch import preview, preview_policy, preview_refresh, preview_rule
@@ -149,21 +150,10 @@ class Panel:
                     lines.append("Output truncated · use workbench.py scratch for full JSON")
             self.show("NIX", lines)
             return
-        # Keep the live layer, undo stack and transport position intact until commit.
-        candidate = copy.copy(study)
-        candidate.load(revised)
-        candidate.index = next(i for i,e in enumerate(candidate.events) if e["ref"] == study.current["ref"])
-        self.candidate = candidate
-        self.revised = revised
         changed = {row["target"] for row in report["diff"]}
         if policy:
             changed = {row["target"] for row in report["diff"]
                        if row["changes"]["velocity"][0] != row["changes"]["velocity"][1]} or changed
-        affected = affected_notes(study, candidate, changed)
-        self.start, self.window = audition_window(affected, study.bpm, study.length)
-        study.player.pause()
-        self.position = study.player.at
-        self.preview_label = policy or ("new members" if refresh else "family" if family else "selected")
         lines = []
         for row in report["diff"]:
             detail = describe(row["changes"])
@@ -175,7 +165,78 @@ class Panel:
                 detail = (f"{rule} v{info['version']} · {row['mode']} · {info['state']} · "
                           f"computed {info['velocity']:.4g} · {detail}")
             lines.append(row["target"] + "  " + detail)
+        label = policy or ("new members" if refresh else "family" if family else "selected")
+        self.preview_notes(study, revised, changed, label, lines)
+
+    def preview_notes(self, study, revised, changed, label, lines):
+        # Keep the live layer, undo stack and transport position intact until commit.
+        candidate = copy.copy(study)
+        candidate.load(revised)
+        candidate.index = next(i for i,e in enumerate(candidate.events) if e["ref"] == study.current["ref"])
+        self.candidate = candidate
+        self.revised = revised
+        affected = affected_notes(study, candidate, changed)
+        self.start, self.window = audition_window(affected, study.bpm, study.length)
+        study.player.pause()
+        self.position = study.player.at
+        self.preview_label = label
         self.show("PREVIEW", lines)
+
+    def batch_command(self, study, arg):
+        if not arg:
+            report = study.result.get("batch")
+            if not report:
+                raise ValueError(":batch invert up chord / transpose 2 family / shift 1/3 range 0 2")
+            lines = [display(report["operation"]) + " · " + report.get("reason", "applied"),
+                     display(report["query"])]
+            if "anchorError" in report:
+                lines.append(report["anchorError"])
+            if "detail" in report:
+                lines.append(report["detail"])
+            for row in report["members"]:
+                lines.append(row["target"] + "  " + row["state"] + " " + ", ".join(row.get("changed", [])))
+                for field in ("saved", "current", "output"):
+                    if field in row:
+                        note = row[field]
+                        lines.append(f'  {field} @{display(note["at"])} pitch {note["pitch"]} · '
+                                     f'{note["occurrence"] or "-"} · {display(note["identity"])}')
+            lines += ["added  " + key for key in report["added"]]
+            lines += ["neighbor  " + key for key in report.get("neighbors", [])]
+            self.show("BATCH", lines)
+            return
+        words = arg.split()
+        if len(words) < 2:
+            raise ValueError(":batch transpose N | shift Q | invert up|down [chord|family|range START END]")
+        name, value, *scope = words
+        if name == "shift":
+            value = Fraction(value)
+        elif name == "transpose":
+            value = int(value)
+        if not scope:
+            if not study.marks:
+                raise ValueError("Mark notes with m or specify chord, family or range START END")
+            options = dict(targets=sorted(study.marks))
+        elif scope in (["chord"], ["family"]):
+            options = {scope[0]: address(study.current["ref"])}
+        elif len(scope) == 3 and scope[0] == "range":
+            options = dict(span=(Fraction(scope[1]), Fraction(scope[2])))
+        else:
+            raise ValueError("Use marks or specify chord, family or range START END")
+        revised = preview_batch(study.project, study.layer, study.result, operation(name, value), **options)
+        report = revised["after"]["batch"]
+        if not report["applied"]:
+            raise ValueError(report.get("detail", report["reason"]))
+        lines = []
+        for row in report["members"]:
+            a, b = row["current"], row["output"]
+            field = "at" if name == "shift" else "pitch"
+            lines.append(row["target"] + "  " + describe({field: [a[field], b[field]]})
+                         + (" · muted" if a["muted"] else ""))
+        targets = {row["target"] for row in report["members"]}
+        label = "fixed · " + name
+        if report["neighbors"]:
+            label += f' · {len(report["neighbors"])} neighbors'
+        self.preview_notes(study, revised, targets, label, lines)
 
     def list_markers(self, study, selected=None):
         table = markers(study.project)
@@ -318,7 +379,8 @@ class Panel:
     def time_preview(self, study, report, project, revised):
         cursor = rational(report["cursor"])
         if report["issues"]:
-            details = [f'{i["code"]} · {address(i["ref"])}' for i in report["issues"]]
+            details = [i["code"] + " · " + (address(i["ref"]) if "ref" in i else i["reason"])
+                       for i in report["issues"]]
             if self.review:
                 self.show_choices()
                 self.output[0:0] = details

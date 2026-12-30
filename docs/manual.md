@@ -161,6 +161,10 @@ python -B "$cli" "$p" select --family bells/a/water/left
 
 `query` 列出条件，`members` 保留静音音符和同刻同音的独立地址。用 `target` 继续查 `trace`。有会话冲突时检查 `issues` 和退出码。选区仅反映本次求值，详见[选区实验](experiments/017-selection.md)。
 
+### 多音操作
+
+用 `batch` 代替 `select` 并加 `--invert up`、`--transpose 2` 或 `--shift 1/3`，即可预览转位、移调或平移。终端可用 `:batch invert up chord`，按 `a`、`b` 对听。关于保存、撤销和原谱变化后的复核，见[固定选区的多音操作](manual/batch.md)。
+
 <a id="export"></a>
 ## 6. 会话与导出
 
@@ -234,6 +238,7 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 | Still Water | `experiments/nixscore/examples/tuning/project.nix` | [平均律和纯律大三度对听](manual/tuning.md) |
 | Silver Thread | `experiments/nixscore/examples/tuning/motion.nix` | [逐音弯音、滑音与颤音](manual/pitch.md) |
 | After Rain | `experiments/nixscore/examples/touch/project.nix` | [逐音强弱、连奏与踏板](manual/expression.md) |
+| Paper Fold | `experiments/nixscore/examples/fold.nix` | [和弦转位、乐句移位与固定成员复核](manual/batch.md) |
 | Group Pulses | `experiments/nixscore/examples/timeline/groups.nix` | 按拍组生成节奏 |
 | Brook | `experiments/nixscore/examples/tutorial/mix.nix` | 三轨编排与延迟返回 |
 | Estuary | `experiments/nixscore/examples/estuary/production.nix` | 八轨混音与增量渲染 |

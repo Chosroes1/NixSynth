@@ -447,6 +447,10 @@ class Study:
 
     def execute(self, text):
         op, _, arg = text.strip().partition(" ")
+        if "batch" in self.result and op in (
+                "edit", "drop", "dropstep", "retarget", "rule", "refresh", "order", "bypass",
+                "enable", "unrule", "freeze", "tool", "nix"):
+            raise ValueError("Fixed batch · :batch review · :unbatch before editing")
         if self.result["issues"] and op in ("play", "edit"):
             self.show_pending()
             raise ValueError("Resolve pending changes first · :review")
@@ -458,6 +462,16 @@ class Study:
                 self.message = "Unsaved · :wq save / :q! discard"
             else:
                 self.quit = True
+        elif (op == "batch" or (op == "review" and not arg and "batch" in self.result)) and self.project:
+            self.review = None
+            self.panel.batch_command(self, arg.strip())
+        elif op == "unbatch" and not arg and "batch" in self.result:
+            before = self.snapshot()
+            self.player.pause()
+            self.restore((self.layer[:-1], *before[1:]))
+            self.undo.append(before)
+            self.redo.clear()
+            self.message = "Batch removed · u undo"
         elif op in ("timeline", "tempo", "meter"):
             if not self.project or self.result["issues"]:
                 raise ValueError("Requires a project without pending changes")

@@ -31,7 +31,7 @@ def parse_args():
     timing.add_argument("--cursor", type=parse_shift, default=parse_shift("0"))
     timing.add_argument("--save", type=Path)
     commands.add_parser("trace").add_argument("target")
-    notes = commands.add_parser("select", help="Inspect notes matching all supplied criteria")
+    notes = argparse.ArgumentParser(add_help=False)
     time = notes.add_mutually_exclusive_group()
     time.add_argument("--at", type=parse_shift, metavar="Q", help="Exact effective onset in beats")
     time.add_argument("--chord", metavar="TARGET", help="Same effective onset as this note")
@@ -42,6 +42,17 @@ def parse_args():
     notes.add_argument("--occurrence")
     notes.add_argument("--identity", choices=["named", "ordinal", "slot", "beat", "unverified"])
     notes.add_argument("--family", metavar="TARGET", help="Same track, pattern and event name")
+    commands.add_parser("select", parents=[notes], help="Inspect notes matching all supplied criteria")
+    batch = commands.add_parser("batch", parents=[notes], help="Preview one fixed selection")
+    batch.add_argument("--target", action="append", dest="targets", help="Explicit member (repeatable)")
+    action = batch.add_mutually_exclusive_group(required=True)
+    action.add_argument("--shift", type=parse_shift, help="Move all onsets by Q beats")
+    action.add_argument("--transpose", type=int, help="Move all pitches by N semitones")
+    action.add_argument("--invert", choices=["up", "down"], help="Invert a close-position chord")
+    batch.add_argument("--save", type=Path)
+    batch.add_argument("--listen", type=Path, help="Compare this session before and after the batch")
+    commands.add_parser("batch-review", help="Inspect saved and current membership")
+    commands.add_parser("unbatch", help="Remove the whole batch").add_argument("--save", type=Path, required=True)
     pitch = commands.add_parser("pitch", help="Preview a tuning anchor and/or pitch motion")
     pitch.add_argument("target")
     pitch.add_argument("assignments", nargs="+", metavar="cents=N|hz=N|degrees=N|glide=C|bend=Q:C,...|vib=HZ,C")
@@ -167,11 +178,14 @@ def write_mix(study, path, mix=None):
 def describe(study):
     rows = []
     events = study["after"]["events"]
-    for i, (check, item) in enumerate(zip(study["checks"], study["changes"], strict=True), 1):
+    layer = study["changes"][:-1] if "batch" in study["after"] else study["changes"]
+    for i, (check, item) in enumerate(zip(study["checks"], layer, strict=True), 1):
         target = address(check["ref"])
         effective = None if check["code"] else select(events, target)["effective"]
         rows.append(dict(**check, index=i, target=target, edit=item["edit"], effective=effective,
                          destinations=[address(e["ref"]) for e in check["candidates"]]))
+    if "batch" in study["after"]:
+        rows.append(dict(batch=study["after"]["batch"]))
     return rows
 
 
@@ -229,10 +243,42 @@ def dispatch(args):
     pending = [name for name, group in memberships.items() if group["pending"]]
     if command == "members":
         return memberships, status
-    if command == "select":
-        query, selected = select_notes(events, at=args.at, chord=args.chord, span=args.span,
-                                       track=args.track, pattern=args.pattern, occurrence=args.occurrence,
-                                       identity=args.identity, family=args.family)
+    if command in ("batch-review", "unbatch"):
+        if "batch" not in result:
+            raise ValueError("No batch to review or remove")
+        if command == "batch-review":
+            return dict(**result["batch"], issues=result["issues"]), status
+        restored = project.resolve(layer[:-1])
+        project.save(args.save, layer[:-1])
+        issues = restored["after"]["issues"]
+        return dict(saved=str(args.save), issues=issues), int(bool(issues))
+    if "batch" in result and command not in (
+            "select", "inspect", "check", "review", "trace", "diff", "cache", "midi", "render", "listen", "compare"):
+        raise ValueError("Use unbatch before editing the underlying notes or rules")
+    if command in ("select", "batch"):
+        filters = dict(at=args.at, chord=args.chord, span=args.span, track=args.track,
+                       pattern=args.pattern, occurrence=args.occurrence, identity=args.identity, family=args.family)
+        if command == "batch":
+            from batch import operation, preview_batch
+            if status:
+                return dict(issues=result["issues"]), 1
+            name = next(k for k in ("transpose", "shift", "invert") if getattr(args, k) is not None)
+            revised = preview_batch(project, layer, result, operation(name, getattr(args, name)),
+                                    targets=args.targets, **filters)
+            after = revised["after"]
+            report = dict(**after["batch"], issues=after["issues"])
+            if after["issues"]:
+                return report, 1
+            if args.listen:
+                from listen import bundle
+                targets = {row["target"] for row in report["members"]}
+                report["page"] = str(bundle(args.listen, dict(revised, before=result), targets=targets,
+                                            action="batch", mix=project.mix, before_mix=project.mix))
+            if args.save:
+                project.save(args.save, revised["changes"])
+                report["saved"] = str(args.save)
+            return report, 0
+        query, selected = select_notes(events, **filters)
         return dict(id=project.id, query=query, count=len(selected),
                     members=[describe_member(e) for e in selected],
                     issues=result["issues"], pendingFamilies=pending), status

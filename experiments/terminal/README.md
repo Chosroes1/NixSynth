@@ -38,6 +38,8 @@ python -B experiments/terminal/studio.py --project experiments/nixscore/examples
 | --- | --- |
 | 标记或取消标记当前音 | `m`，没有标记时默认使用光标音 |
 | 替换选区 | `:select track`、`:select siblings`、`:select all`、`:select clear` |
+| [多音预览](../../docs/manual/batch.md) | `:batch invert up chord`、`:batch transpose 2 family`、`:batch shift 1/3 range 0 2`。省略范围时使用标记 |
+| 复核和撤销 | `:batch` 查看固定成员、生成变化和冲突。`:unbatch` 移除整组，保留原有手调 |
 | 打开草稿 | `:nix`，方向键移动，Enter 换行，Ctrl-L 清空，Esc 收起，退出程序后丢弃 |
 | 运行草稿 | Ctrl-G，试试 `map (n: n.pitch) selection` 或 `apply (n: { pitch = n.pitch + 2; })` |
 | 查看或执行工程工具 | `:tools`、`:tool soften`。Prism 也可用 `:tool fold` |

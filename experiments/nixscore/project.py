@@ -16,7 +16,8 @@ TIMED_FORMAT = "nixscore-timeline-1"
 GESTURE_FORMAT = "nixscore-gesture-study-1"
 PITCH_FORMAT = "nixscore-pitch-study-1"
 TOUCH_FORMAT = "nixscore-touch-study-1"
-STUDIES = (GESTURE_FORMAT, PITCH_FORMAT, TOUCH_FORMAT)
+BATCH_FORMAT = "nixscore-batch-study-1"
+STUDIES = (GESTURE_FORMAT, PITCH_FORMAT, TOUCH_FORMAT, BATCH_FORMAT)
 FORMAT = "nixscore-review-1"
 RULE_FORMAT = "nixscore-rules-1"
 FAMILY_FORMAT = "nixscore-rules-2"
@@ -24,6 +25,8 @@ ORDER_FORMAT = "nixscore-rules-3"
 
 
 def session_format(changes):
+    if changes and "batch" in changes[-1]:
+        return BATCH_FORMAT
     if any("gainCurve" in c["edit"] for c in changes):
         return TOUCH_FORMAT
     if any("pitchEdit" in c["edit"] for c in changes):
@@ -109,6 +112,10 @@ def require_clean(study):
 def validate_layer(changes):
     if not isinstance(changes, list):
         raise ValueError("Expected a list of changes")
+    if changes and isinstance(changes[-1], dict) and changes[-1].keys() == {"batch"}:
+        from batch import validate_batch
+        validate_batch(changes[-1]["batch"])
+        changes = changes[:-1]
     seen = set()
     specs = {}
     for i, change in enumerate(changes, 1):
@@ -320,6 +327,9 @@ class Project:
 
     def resolve(self, changes):
         validate_layer(changes)
+        if changes and "batch" in changes[-1]:
+            from batch import resolve_batch
+            return resolve_batch(self, changes)
         meta = dict(title=self.title, bpm=self.bpm, tracks=self.tracks)
         if self.timeline:
             meta.update(timeline=self.timeline)

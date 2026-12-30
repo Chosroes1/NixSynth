@@ -13,7 +13,7 @@ def identity_of(note):
 
 
 def select_notes(events, *, at=None, chord=None, span=None, track=None, pattern=None,
-                 occurrence=None, identity=None, family=None):
+                 occurrence=None, identity=None, family=None, targets=None):
     """Return resolved criteria and the matching events for use with this snapshot only."""
     if sum(v is not None for v in (at, chord, span)) > 1:
         raise ValueError("Choose one of --at, --chord or --range")
@@ -33,6 +33,11 @@ def select_notes(events, *, at=None, chord=None, span=None, track=None, pattern=
     if family is not None:
         scope = family_of(select(events, family))
         query["family"] = dict(target=family, **scope)
+    if targets is not None:
+        marked = set(targets)
+        if not marked or len(marked) != len(targets):
+            raise ValueError("Expected distinct marked addresses")
+        query["targets"] = sorted(marked)
     if not query:
         raise ValueError("Specify at least one selection criterion")
 
@@ -45,7 +50,8 @@ def select_notes(events, *, at=None, chord=None, span=None, track=None, pattern=
                 and (pattern is None or event["ref"]["pattern"] == pattern)
                 and (occurrence is None or note.get("occurrence") == occurrence)
                 and (identity is None or identity_of(note)["rule"] == identity)
-                and (family is None or matches(scope, event)))
+                and (family is None or matches(scope, event))
+                and (targets is None or address(event["ref"]) in marked))
 
     selected = sorted(filter(includes, events),
                       key=lambda e: (beat(e["effective"]["at"]), address(e["ref"])))
