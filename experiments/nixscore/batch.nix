@@ -6,5 +6,8 @@ let
     let
       score = { events = [ { value = note; steps = []; } ]; };
       value = (builtins.head (transpose semitones score).events).value;
-    in builtins.intersectAttrs { pitch = null; pitchSource = null; frequencyHz = null; } value;
+      # Let the caller report the failing member by its original address.
+    in if (builtins.tryEval value.pitch).success
+       then builtins.intersectAttrs { pitch = null; pitchSource = null; frequencyHz = null; } value
+       else null;
 in map apply (builtins.fromJSON (builtins.readFile input))

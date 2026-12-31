@@ -137,6 +137,8 @@ let
     in s.par (map part (attrNames tracks));
 in s // {
   inherit (expression) touch;
+  # Optional source-level experiment. Projects still store only tempo points.
+  tempoIntervals = import ./tempo-intervals.nix;
   inherit located pitches line note rest chord rhythm pulses occurrence project instrument;
   # Sample a waveshaper over [-1,1], including both endpoints and zero.
   transfer = count: f:

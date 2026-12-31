@@ -82,7 +82,8 @@ def offsets(m, elapsed, duration):
 def oscillator(note, gate, size, rate):
     """Integrate instantaneous frequency. Sample zero has phase zero."""
     m = motion(note)
-    if not m:
+    # A flat zero curve should use the instrument's original phase calculation.
+    if not m or (m["vibrato"][1] == 0 and all(c == 0 for _, c in m["points"])):
         return None, frequency(note)
     cents = offsets(m, np.arange(size) / rate, gate / rate)
     hz = frequency(note) * np.exp2(cents / 1200)

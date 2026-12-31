@@ -136,6 +136,21 @@ class PitchTests(unittest.TestCase):
         keep = (t > .15) & (t < 2.08)
         self.assertTrue(np.all(np.signbit(audio[:-1][keep]) == np.signbit(np.sin(2*np.pi*cycles[:-1][keep]))))
 
+    def test_zero_glide_preserves_kick_phase(self):
+        path = self.out / "kick.nix"
+        path.write_text("""{ lib }: lib.project {
+          id = "kick"; title = "Kick"; bpm = 120;
+          tracks.main = {
+            instrument = lib.instrument "kick" { pick = 0.15; decay = 0.25; };
+            score = lib.line "test" [ (lib.note "a" 48 1) ];
+          };
+        }""")
+        session = self.out / "zero.json"
+        command(path, "pitch", "main/test/a", "glide=0", "--save", session)
+        original = command(path, "render", self.out / "a.wav")
+        edited = command(path, "--session", session, "render", self.out / "b.wav")
+        self.assertEqual(edited["sha256"], original["sha256"])
+
     def test_engines_and_cache(self):
         note = self.event["effective"]
         for engine in ("table", "kick", "snare", "hat", "reed", "pluck", "graph"):

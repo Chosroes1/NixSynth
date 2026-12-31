@@ -22,6 +22,8 @@
 
 `lib.line 名称 步骤列表` 从第 0 拍开始逐步推进。每一步占用 `span` 拍，可以包含零个、一个或多个音符。事件名在同一乐句内必须唯一。
 
+如果想先把旋律写下来再给个别音命名，可试用 [Kite 手写实验](../experiments/019-handwriting.md)。简写由示例内的 `write.nix` 提供，下面的 `lib.note` 仍须写事件名。
+
 | 表达式 | 结果 |
 | --- | --- |
 | `lib.note "a" 60 1` | 名为 `a` 的 C4，占一拍 |
@@ -29,7 +31,17 @@
 | `lib.chord { low = 60; high = 67; } 2` | 两个音同时开始，整步占两拍 |
 | `lib.located __curPos cell` | 为这一步附加源码位置，供终端 `:source` 使用 |
 
-音高可写成 MIDI 编号或 `lib.pitches` 中的音名。`C4` 为 60，`A4` 为 69，升音使用 `s`，例如 `Cs4`。降 E4 可写作 `Ds4` 或 63。终端与命令行支持小数半音、[`lib.tuning` 调律表达式](tuning.md)和[逐音曲线](pitch.md)。默认 MIDI 导出要求音高可精确表示为 0–127 的整数键。
+音高可写成 `lib.pitches` 中的音名或 MIDI 编号。`C4` 为 60，`A4` 为 69。用 `with lib.pitches;` 让后面的表达式直接使用音名。
+
+```nix
+tracks.lead.score = with lib.pitches; lib.line "walk" [
+  (lib.note "first" C4 1) (lib.note "next" D4 1)
+];
+```
+
+升音使用 `s`，例如 `Cs4`。十二平均律中若想写降 D，可在 `let` 内定义 `Db4 = lib.pitches.Cs4;`。两个名字求值后都是 61，拼写只保留在源文件里。参见[键盘输入与局部简写](../experiments/019-pitches.md)。
+
+终端与命令行支持小数半音、[`lib.tuning` 调律表达式](tuning.md)和[逐音曲线](pitch.md)。默认 MIDI 导出要求音高可精确表示为 0–127 的整数键。
 
 单音和和弦成员都可以用属性集指定 `pitch`、`duration`、`velocity` 和 `params`。力度范围为 0–1，优先使用单音值，其次用整步值，默认 0.7。以下表达式可直接赋给轨道的 `score`。
 
@@ -64,8 +76,7 @@ lib.line "phrase" [
 `lib.time` 提供 `add`、`subtract`、`multiply`、`less` 等运算。例如 `lib.time.multiply lib.third lib.eighth` 得到 1/6 拍。Nix 的整数除法 `1 / 3` 会得到 0，因此分数拍需用 `fraction`。
 
 - **步长**　`span` 决定下一步从哪里开始。和弦只推进一次，休止只推进时间。
-- **按键时长**　优先使用单音的 `duration`，其次是整步的 `gate`，最后使用 `span`。松键拍位等于起音拍位加按键时长。
-  使用[演奏法实验](expression.md)时，这里得到的是谱面时长，实际松键还取决于按键比例和相邻音的连奏关系。
+- **谱面时长**　优先使用单音的 `duration`，其次是整步的 `gate`，最后使用 `span`。谱面终点等于起音加谱面时长。默认在此松键。[按键比例和连奏](expression.md)会影响实际松键拍位。
 - **声音尾部**　乐器的 `release` 以秒计，混音效果还可以延长声音。两者都不改变下一步的起点。
 
 <a id="rhythm"></a>
@@ -131,7 +142,7 @@ in lib.project {
 | `lib.repeatNamed [ "a" "b" ] phrase` | 按给定名称重复两次 |
 | `lib.transpose (-12) phrase` | 所有音符降低一个八度 |
 | `lib.stretch lib.eighth phrase` | 起音、时值和片段长度均减半 |
-| `lib.mapNotes "short" (n: n // { duration = lib.time.multiply n.duration lib.eighth; }) phrase` | 只缩短按键时长，保留起音和片段跨度 |
+| `lib.mapNotes "short" (n: n // { duration = lib.time.multiply n.duration lib.eighth; }) phrase` | 缩短谱面时长，保留起音和片段跨度 |
 
 `lib.mapNotes 标签 函数 片段` 逐音调用函数，标签写入变换记录。函数可按音高、拍位或其他字段选择目标。下式将高音区的力度乘以 0.6，未显式指定力度的音使用默认值。
 
@@ -142,7 +153,7 @@ lib.mapNotes "lighter" (n:
 ) phrase
 ```
 
-移动起音时，若只改 `at`，松键会一起移动。若要保留松键位置，起音推迟多少就要从 `duration` 中扣除多少，并保证结果仍为正。可用[起音规则实验](../experiments/008-onset.md)在整谱选区上比较这两种操作，查看每一步的起止拍位。
+移动起音时，若只改 `at`，谱面终点会一起移动。若要保留谱面终点，起音推迟多少就要从 `duration` 中扣除多少，并保证结果仍为正。可用[起音规则实验](../experiments/008-onset.md)在整谱选区上比较这两种操作，查看每一步的起止拍位。
 
 <a id="edit"></a>
 ## 7. 局部编辑与来源
@@ -157,5 +168,7 @@ lib.mapNotes "lighter" (n:
 | 随原谱重算的选区 | 绑定[力度规则](../manual.md#rules) |
 
 `trace` 可查询事件来源及生效值。使用 `follow` 时按生成关系匹配目标，`exact` 还要求原路径和继承值保持一致。目标失效或有歧义时，按[冲突处理](../manual.md#help)复核。
+
+要试验先写旋律、再给个别音补名，可以用 [Kite 的音符身份实验](../experiments/019-identity.md)。其中只有第二次演奏的高音被调轻，改名后需要确认修改的新目标。示例提供独立的 `line` 函数，原生工程的跟随和声音规则保持不变。
 
 完整工程见 [Brook 的乐句](../../experiments/nixscore/examples/tutorial/motif.nix)和[多轨编排](../../experiments/nixscore/examples/tutorial/arrangement.nix)。该原创教学曲由 ChatGPT（Codex）编写。

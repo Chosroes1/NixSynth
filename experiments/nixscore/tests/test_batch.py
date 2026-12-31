@@ -43,6 +43,51 @@ class BatchTests(unittest.TestCase):
         path.write_text("{ lib }: import " + str(FOLD) + " { inherit lib; " + settings + " }")
         return Project(path)
 
+    def test_invert_by_frequency_without_rounding_microtones(self):
+        path = self.tmp / "anchors.nix"
+        path.write_text("""{lib}: with lib; lib.project {
+          id = "anchors"; title = "Anchors"; bpm = 120;
+          tracks.keys.score = line "test" [
+            (chord { a = 36; b = tuning.cents 36 0; c = 43; } 1)
+            (chord { d = 36; e = tuning.cents 36 0; f = 30; } 1)
+            (chord { g = 36; h = tuning.cents 36 0; } 1)
+            (chord { i = 69; j = tuning.hz 440.00000000000006; } 1)
+            (chord { k = 40; l = 52; } 1)
+            (chord { m = tuning.hz 440; n = tuning.hz 880; } 1)
+          ];
+        }""")
+        p = Project(path)
+        for at, direction, expected in [(0, "up", [48, 48, 43]), (1, "down", [24, 24, 30]),
+                                        (3, "up", [81, 69]), (3, "down", [69, 57])]:
+            with self.subTest(at=at, direction=direction):
+                result = preview_batch(p, [], p.original, operation("invert", direction), at=at)["after"]
+                self.assertFalse(result["issues"])
+                for row, key in zip(result["batch"]["members"], expected, strict=True):
+                    self.assertAlmostEqual(row["output"]["pitch"], key)
+        for at in (2, 4, 5):
+            result = preview_batch(p, [], p.original, operation("invert", "up"), at=at)["after"]
+            self.assertEqual(result["batch"]["reason"], "invalid-batch")
+            self.assertEqual(result["events"], p.original["events"])
+
+    def test_tuned_transposition_at_range_limits(self):
+        path = self.tmp / "limits.nix"
+        path.write_text("""{lib}: lib.project {
+          id = "limits"; title = "Limits"; bpm = 120;
+          tracks.keys.score = lib.line "test" [
+            (lib.note "top" (lib.tuning.cents 126 0) 1)
+            (lib.note "bottom" (lib.tuning.cents 1 0) 1)
+          ];
+        }""")
+        for at, delta, key in [(0, 1, 127), (1, -1, 0)]:
+            report = command(path, "batch", "--at", at, "--transpose", delta)
+            self.assertTrue(report["applied"])
+            self.assertAlmostEqual(report["members"][0]["output"]["pitch"], key)
+            bad = command(path, "batch", "--at", at, "--transpose", 2 * delta,
+                          "--save", self.path, status=1)
+            self.assertEqual(bad["reason"], "invalid-batch")
+            self.assertIn("keys/test/" + ("top" if at == 0 else "bottom"), bad["detail"])
+            self.assertFalse(self.path.exists())
+
     def test_inversion_preview_audio_reload_and_remove(self):
         args = [FOLD, "batch", "--chord", LOW, "--invert", "up"]
         preview = command(*args)

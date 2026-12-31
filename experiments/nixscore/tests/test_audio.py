@@ -115,3 +115,98 @@ class PluckTests(unittest.TestCase):
                      for i in range(3)]
         self.assertEqual(sum(durations), frame(Fraction(1), bpm))
         self.assertNotEqual(3 * durations[0], sum(durations))
+
+
+class InstrumentDefaultsTests(unittest.TestCase):
+    def test_explicit_defaults_preserve_every_sample(self):
+        ref = dict(path=["solo"], pattern="probe", event="held")
+        for engine in ("pluck", "reed", "kick", "snare", "hat", "table"):
+            params = dict(pick=.24, pan=0, decay=.3)
+            if engine == "table":
+                params["cycle"] = [0, .5, 1, .5, 0, -.5, -1, -.5]
+            note = dict(engine=engine, pitch=60, velocity=.7, params=params)
+            defaults = dict(attack=.00085, release=.3)
+            if engine in ("pluck", "reed"):
+                defaults["harmonics"] = 40
+            for sustain in (0, 2000):
+                gate = 4000
+                size = gate + sustain + 13230
+                base = synthesize(note, ref, gate, size, sustain=sustain)
+                for explicit in (dict(release=.3), defaults):
+                    with self.subTest(engine=engine, sustain=sustain, explicit=explicit):
+                        other = dict(note, params={**params, **explicit})
+                        np.testing.assert_array_equal(base, synthesize(other, ref, gate, size, sustain=sustain))
+
+    def test_nix_track_and_note_defaults_match_on_disk(self):
+        from test_project import command
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            params = "{ pick = 0.24; decay = 0.3; pan = 0; attack = 0.00085; release = 0.3; harmonics = 40; }"
+            template = """{ lib }: lib.project {
+              id = "defaults"; title = "Defaults"; bpm = 120;
+              tracks.lead = {
+                INSTRUMENT
+                score = lib.line "bar" [ (lib.note "one" { pitch = 60; OVERRIDE } 1) ];
+              };
+              mix = { tracks, ... }: { nodes = {}; output = tracks.lead; };
+            }"""
+            outputs = []
+            for name, instrument, override in [
+                    ("plain", "", ""),
+                    ("track", 'instrument = lib.instrument "pluck" ' + params + ";", ""),
+                    ("note", "", "velocity = 0.7; params = " + params + ";")]:
+                score = d / (name + ".nix")
+                score.write_text(template.replace("INSTRUMENT", instrument).replace("OVERRIDE", override))
+                for options in ([], ["--stream"]):
+                    path = d / f"{len(outputs)}.wav"
+                    command(score, "render", path, *options)
+                    outputs.append(path.read_bytes())
+            self.assertEqual(len(set(outputs)), 1)
+
+
+class GainStudyTests(unittest.TestCase):
+    def test_only_the_normalization_divisor_changes(self):
+        from bench_gain import SOURCE, generate
+        from production import INPUT_GAIN
+        from project import Project
+        from pluck import plan
+        p = Project(SOURCE)
+        voices, _ = plan(p.original, p.clock)
+        first = min(voices, key=lambda v: v.start)
+        sounds = {(case, method, side): audio for case, method, side, audio, _ in generate()}
+        np.testing.assert_array_equal(sounds["release", "whole", "B"], first.sound() * INPUT_GAIN)
+        for case in ("release", "gate", "damped"):
+            for method in ("fixed", "reference", "whole"):
+                a, b = [sounds[case, method, s] for s in "AB"]
+                before = first.off
+                self.assertEqual(np.array_equal(a[:before], b[:before]), method != "whole")
+                self.assertFalse(np.array_equal(a[before:], b[before:len(a)]))
+        for method in ("fixed", "reference", "whole"):
+            np.testing.assert_array_equal(sounds["velocity", method, "A"] / 2,
+                                          sounds["velocity", method, "B"])
+
+    def test_wav_readback_and_offline_player(self):
+        import json
+        import shutil
+        import subprocess
+        import sys
+        from evaluate import ROOT
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "takes"
+            command = [sys.executable, "-B", ROOT / "bench_gain.py", d]
+            subprocess.run(command, check=True, capture_output=True)
+            raw = (d / "report.json").read_bytes()
+            report = json.loads(raw)
+            self.assertEqual(len(list(d.glob("*.wav"))), 30)
+            for case, values in report["cases"].items():
+                for method, row in values.items():
+                    a, b = [sf.read(d / row[s]["file"])[0][:report["prefixFrames"]] for s in "AB"]
+                    self.assertAlmostEqual(row["prefixDb"], 10*np.log10(np.mean(b*b)/np.mean(a*a)))
+                    self.assertEqual(np.array_equal(a,b), row["firstChangedFrame"] >= len(a))
+            self.assertAlmostEqual(report["cases"]["release"]["whole"]["prefixDb"], 1.91, places=2)
+            self.assertLess(report["cases"]["pick"]["fixed"]["prefixDb"], -7)
+            self.assertLess(abs(report["cases"]["pick"]["reference"]["prefixDb"]), .1)
+            if shutil.which("node"):
+                subprocess.run(["node", ROOT / "tests/gain.cjs", d], check=True)
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertEqual((d / "report.json").read_bytes(), raw)

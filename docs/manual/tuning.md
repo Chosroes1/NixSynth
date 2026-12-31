@@ -42,6 +42,32 @@ in lib.line "tuning" [
 - 可保存力度、起音等修改。调律音使用 [`pitch` 命令或编辑中的 `t`](pitch.md) 修改音级、音分、固定频率和曲线。原有半音编辑命令仍会报告 `tuned-pitch-edit`。
 - MIDI 默认仅接受可听事件的整数键，且实际频率须与该标准键的计算值完全相同。浮点末位有差异也可能拒绝，报错时不写文件。符合条件的调律音会在导出报告的 `omitted` 中列出 `pitchSource`。另可显式选择 [`--bend` 弯音近似](pitch.md#midi-弯音近似)。保留原工程与会话，交换实际声音请用 WAV。
 
+<a id="pitches"></a>
+## 查看音名、基频和 MIDI 键
+
+从仓库根目录执行。第一条查看全曲，第二条只看指定的音。
+
+```sh
+cli=experiments/nixscore/workbench.py
+p=experiments/nixscore/examples/handwriting/colors.nix
+python -B "$cli" "$p" pitches
+python -B "$cli" "$p" pitches lead/pure/arc/third
+```
+
+可在 `pitches` 前加 `--session 会话文件`，或在命令末尾加 `--stream` 使用长工程限制。遇到未解决的修改时，退出状态为 1，先看 `issues`。查询会列出当前实际生效的音符，未应用的修改不会混入。
+
+| 字段 | 怎么读 |
+| --- | --- |
+| `origin` | 原型的数字键位或调律表达式。用 `trace` 查看从原型到当前演奏的变换 |
+| `projection`、`baseHz` | 当前音高的半音坐标和乐器收到的基频。滑音和颤音会在基频上继续变化 |
+| `nearestName`、`nearestKey`、`offsetCents` | 距离当前基频最近的标准键名、键号和相对它的音分偏移。键名沿用 `lib.pitches`，无法据此恢复原谱的升降拼写 |
+| `midiKey`、`keyStatus` | 默认 MIDI 单音音高检查通过时返回整数键和 `exact`，其余情况返回 `null` 和原因 |
+| `silent` | 音符被静音或力度为零。仍可检查音高，MIDI 导出会跳过该音 |
+
+`nonstandard-frequency` 表示基频与标准键频率不完全相同。`fractional-projection` 表示基频相同，键位换算却没有精确落在整数上。`motion` 表示带有音高曲线。单音检查没有验证整份 MIDI 的节拍精度、重叠音和通道等约束。
+
+上例的基频是 550 Hz，最近标准键为 `Cs5`，相差约 −13.69 音分。若直接按 73 号键演奏会丢失这个差别。可以[用 WAV 和弯音 MIDI 做对照](../experiments/019-pitches.md#colors)。
+
 ## Still Water 对听
 
 原创示例由 ChatGPT（Codex）编写。从仓库根目录执行，先调低音量。

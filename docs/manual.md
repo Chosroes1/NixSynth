@@ -94,6 +94,12 @@ python -B "$cli" "$project" inspect
 
 `check` 返回事件数、修改数、冲突和待确认的规则组。`inspect` 列出轨道、工具、规则和事件。每个事件的 `target` 是命令行使用的完整地址。同刻同音高的音符也可拥有不同地址。
 
+用 `python -B "$cli" "$project" timings` 检查每个音的[拍位、秒数和采样帧](manual/timeline.md#timings)。可在命令末尾追加事件地址，单独查看一个音的松键、踏板延音和释放。
+
+想知道导出的 WAV 会有多长，可用 [`timings --summary`](manual/timeline.md#output-length) 查看乐谱末端、各轨单音结束位置和总线尾音。
+
+用 `python -B "$cli" "$project" pitches` 检查每个音的[最近音名、基频和 MIDI 键](manual/tuning.md#pitches)。也可在 `pitches` 后追加一个事件地址。想从空白文件写旋律，可从[用 C4、D4 写两小节](experiments/019-pitches.md)开始。
+
 <a id="play"></a>
 ## 4. 终端编辑
 
@@ -114,7 +120,7 @@ python -B "$studio" --project "$project"
 | 切换当前轨静音或独听 | `:mute`、`:solo`，也可在命令后指定轨道名 |
 | 进入编辑、选择参数、调值 | `i`、Tab、↑ ↓ |
 | 编辑时移动起音 | ← →，每次 1/12 拍 |
-| 保持时长或松键 | 编辑时按 `k` 切换。锁定松键移动后，按 `S` 保留步骤或按 `F` 固定结果 |
+| 保持时长或谱面终点 | 编辑时按 `k` 切换。锁定谱面终点移动后，按 `S` 保留步骤或按 `F` 固定结果 |
 | 微分音与逐音曲线 | 普通模式按 `V` 放大纵轴。编辑中按 `t` 输入 `cents=25 glide=50 vib=5,12`，Enter 预览。详见[音高手册](manual/pitch.md) |
 | 强弱曲线 | 编辑中按 `t` 输入 `gain=0:0.1,0.5:1,1:0.3`，Enter 预览。详见[演奏法](manual/expression.md) |
 | 固定时长、恢复继承 | 编辑时按 `g`，输入正整数或分数后按 Enter 预览。大写 `G` 恢复继承时长 |
@@ -127,11 +133,11 @@ python -B "$studio" --project "$project"
 
 Enter 将编辑提交到当前会话。`:w` 在 `out/sessions/` 中新建 JSON 文件。原始 Nix 文件保持不变，撤销历史、布局和试听状态只在当前进程中有效。
 
-普通工程默认平移。切换到 `KEEP OFF` 后，向右移动会缩短按键，向左移动会延长按键。松键取移动前的起音加时长，以四分音符为单位。此处不含乐器释放或效果尾音。开启[按键比例或连奏](manual/expression.md)后，锁定的是谱面终点，实际松键另算。
+普通工程默认平移。切换到 `KEEP OFF` 或 `KEEP SCORE OFF` 后，移动起音会保持原来的谱面终点（起音加谱面时长）。向右移动会缩短时长，向左移动会延长时长。启用[按键比例或连奏](manual/expression.md)后，实际松键可能随之移动。
 
 - **保留步骤**　大写 `S` 提交有序操作。用 `:gestures` 复核当前音的每一步。之后继续编辑此音，Enter 默认保留步骤。按 `:w` 时含有步骤且没有逐音音高或强弱曲线实验修改的会话使用实验标识 `nixscore-gesture-study-1`，需用支持该实验的版本重开。
-- **固定结果**　大写 `F` 把当前音的时间步骤合并成相对起音偏移和手调时长。只有平移时保留原时长的继承关系。若有锁定松键或手调时长，改长原型后时长仍固定。
-- **复核冲突**　初次锁定松键移动后，Enter 会提示选择。Esc 取消整次编辑。若重开后某一步无效，先用 `:review N` 查看第 N 条修改，`:gestures` 查看步骤，`:dropstep N K` 仅移除其中第 K 步，`u` 可撤销。两种编号均从 1 开始。
+- **固定结果**　大写 `F` 把当前音的时间步骤合并成相对起音偏移和手调时长。只有平移时保留原时长的继承关系。若有锁定谱面终点或手调时长，改长原型后时长仍固定。
+- **复核冲突**　初次锁定谱面终点移动后，Enter 会提示选择。Esc 取消整次编辑。若重开后某一步无效，先用 `:review N` 查看第 N 条修改，`:gestures` 查看步骤，`:dropstep N K` 仅移除其中第 K 步，`u` 可撤销。两种编号均从 1 开始。
 
 <a id="rules"></a>
 ## 5. 选区、修改和演奏规则
@@ -185,13 +191,13 @@ python -B "$studio" --project "$project" --session "$session"
 
 `--transpose 3` 在继承音高上升高三个半音。`--pitch 63` 将音高固定为 MIDI 63。其他字段包括 `--velocity`、`--pick`、`--shift` 和 `--mute`。在已有会话上继续修改时，将 `--session` 放在 `edit` 前，用 `--save` 指定新文件。
 
-用 `gesture` 预览单音编辑。步骤从当前生效值开始，按书写顺序执行。`move` 平移，`lock` 移动起音并保留当前松键，`gate` 设置按键时长。数值使用整数或分数。下面的两步让起音回到原位，松键推迟 1/12 拍。起音须始终在工程内，时长须始终为正。
+用 `gesture` 预览单音编辑。步骤从当前生效值开始，按书写顺序执行。`move` 平移，`lock` 移动起音并保留当前谱面终点，`gate` 设置谱面时长。数值使用整数或分数。下面的两步让起音回到原位，谱面终点推迟 1/12 拍。起音须始终在工程内，时长须始终为正。
 
 ```sh
 python -B "$cli" "$project" gesture "$target" move=1/12 lock=-1/12
 ```
 
-结果的 `steps` 列出本次步骤，`timing` 列出前后的起音和松键，`snapshot` 给出合并后的局部编辑。用 `--keep-steps --save 新文件.json` 保存可重放的步骤，或用 `--freeze --save 新文件.json` 固定结果。初次保存含 `lock` 的编辑需显式选择。对已有步骤的音，`gesture` 默认追加，`--freeze` 可单独使用来合并已有步骤。
+结果的 `steps` 列出本次步骤，`timing` 列出前后的起音和谱面终点，`snapshot` 给出合并后的局部编辑。用 `--keep-steps --save 新文件.json` 保存可重放的步骤，或用 `--freeze --save 新文件.json` 固定结果。初次保存含 `lock` 的编辑需显式选择。对已有步骤的音，`gesture` 默认追加，`--freeze` 可单独使用来合并已有步骤。
 
 重开后用 `trace` 查看 `gestureReport`，用 `review` 检查失效绑定和失败步骤。`drop-step 目标地址 步骤编号 --save 新文件.json` 移除一步并重新验证。若尚有冲突，输出会话保留其余修改，命令返回 1，试听和导出仍会暂停。详见[单音编辑实验](experiments/012-nixscore-plan.md)。
 
@@ -222,6 +228,7 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 | 修改 Nix 后终端未更新 | 执行 `:reload`。成功后保留编辑层、清除旧撤销历史。若求值失败或工程 ID 改变，保留旧视图 |
 | 修改目标失效 | `:review N` 查看第 N 条修改，`:candidate N K` 定位候选。选中正确的音后执行 `:retarget N`，或用 `:drop N` 放弃该修改。冲突解决后再试听和导出 |
 | 会话无法打开 | 检查工程 ID、入口文件和会话格式 |
+| 降速后旧修改超过 60 秒 | 原谱仍在时限内时，用 `workbench.py 工程 --session 旧会话 review` 查找 `unplayable-edit` 和原因。确认后将 `review` 换成 `drop 事件地址 --save 新会话`，另存其余修改。解决冲突后再导出 |
 | 无声或没有交互终端 | 检查播放器、`--silent`、静音和独听状态。`--preview Roll` 可打印界面后退出，`render` 可独立验证音频 |
 | 输出已存在 | 指定新文件名或新目录 |
 | MIDI 导出失败 | 确认音高可精确表示为标准整数键，微分音工程可[导出 WAV](manual/tuning.md) 或选择 [`--bend` 弯音近似](manual/pitch.md#midi-弯音近似)。逐音强弱曲线、具名连奏或同轨弯音与踏板请用 WAV。检查同轨同音是否重叠，起音、时值和标记位置乘以 480 后是否为整数，速度渐变是否过陡 |
@@ -236,6 +243,12 @@ python -B "$cli" "$project" --session "$session" listen "$outdir/listen"
 | --- | --- | --- |
 | [欢迎来到月面旅行团](manual/moon-tour.md) | `experiments/nixscore/examples/moon-tour/project.nix` | [八小节 Nix 乐谱](../experiments/nixscore/examples/moon-tour/score.nix)，九轨合奏与变奏 |
 | Sketch | `experiments/nixscore/examples/sketch.nix` | 重复、移调、局部编辑与力度规则 |
+| First Ferry · 初渡 | `experiments/nixscore/examples/handwriting/ferry.nix` | [用 Vim 写一首三轨短曲，改一遍演奏，导出 WAV 和弯音 MIDI](experiments/019-ferry.md) |
+| Kite | `experiments/nixscore/examples/handwriting/song.nix` | [用 Vim 从两小节写到双轨编曲](experiments/019-handwriting.md)，比较三种音符命名方式 |
+| Footpath | `experiments/nixscore/examples/handwriting/names.nix` | [键盘输入音名，单音微调](experiments/019-pitches.md) |
+| Footpath · Across the turn | `experiments/nixscore/examples/handwriting/pace.nix` | [为同一乐句加渐慢，比较两种写法](experiments/019-time.md) |
+| Footpath · After the turn | `experiments/nixscore/examples/handwriting/sound.nix` | [换音色、调释放、单听回声](experiments/019-sound.md)，[比较三种单音增益](experiments/019-gain.md) |
+| Kite · Four colors | `experiments/nixscore/examples/handwriting/colors.nix` | [同一乐句的四种调律](experiments/019-pitches.md#colors) |
 | Sketch · Time | `experiments/nixscore/examples/timeline/project.nix` | 固定乐谱与跟随小节的降速点 |
 | Still Water | `experiments/nixscore/examples/tuning/project.nix` | [平均律和纯律大三度对听](manual/tuning.md) |
 | Silver Thread | `experiments/nixscore/examples/tuning/motion.nix` | [逐音弯音、滑音与颤音](manual/pitch.md) |

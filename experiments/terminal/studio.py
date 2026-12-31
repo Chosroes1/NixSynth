@@ -166,7 +166,9 @@ def scope(s, c, x, w, last):
         voice = voice_for(event, s.bpm, event.get("playing"))
         if voice.end - voice.start > 60*RATE:
             return np.zeros(samples)
-        return voice.sound()[:samples, 0]
+        # Keep the time axis fixed even if the voice ends before 12 ms.
+        signal = voice.sound()[:samples, 0]
+        return np.pad(signal, (0, samples-len(signal))) if len(signal) < samples else signal
     if getattr(s, "_scope_event", None) is not e:
         base = dict(e, effective=e["inherited"])
         if "playing" in e:
@@ -252,6 +254,8 @@ def roll(s, c, w, last):
             if 7 <= x < w-2:
                 end = min(w-2, speeds[i+1][0] if i+1 < len(speeds) else w-2)
                 label = f"♩{rational(row['bpm'])} {row['id']}"
+                if "ramp" in row:
+                    label += " →q" if row["ramp"] == "q" else " →s"
                 c.put(x, 5, label[:max(0, end-x)], GOLD, ("marker", row))
     else:
         for b in range(int(s.start), int(s.start+s.span)+1):

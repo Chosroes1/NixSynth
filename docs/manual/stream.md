@@ -13,6 +13,9 @@ mkdir -p out
 d=$(mktemp -d out/stream-XXXXXX)
 python -B "$cli" "$project" check --stream
 python -B "$cli" "$project" inspect --stream > "$d/score.json"
+python -B "$cli" "$project" pitches --stream > "$d/pitches.json"
+python -B "$cli" "$project" timings --stream > "$d/timings.json"
+python -B "$cli" "$project" timings --summary --stream --bus @bass
 python -B "$cli" "$project" render "$d/full.wav" --stream
 python -B "$cli" "$project" render "$d/turn.wav" --stream --seconds 58 64
 python -B "$cli" "$project" render "$d/tail.wav" --stream --beats 145 end

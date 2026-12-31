@@ -18,7 +18,7 @@ timeline = {
 - 普通小节与拍组从 1 开始。位置 q 从 0 开始，以四分音符为单位。BPM 始终按四分音符计。6/8 拍每分钟 80 个附点四分音符应填 120。
 - 拍号的分子等于 `groups` 之和。第二小节为 7/8，分为 2、2、3 个八分音符，第三小节从 q=15/2 开始。按小节编号换拍时从该小节线开始，最后一个小节可以截短。
 - `position = 8;` 固定在 q=8。`position = { bar = 3; beat = 2; offset = lib.eighth; };` 跟随第三小节第二拍组，距组首半个四分音符。省略 `beat` 和 `offset` 时从第一组组首开始。速度和 q 可使用整数或 Nix 有理数。
-- 拍号和速度都要覆盖起点。同类标记不能重合，所有标记须落在乐谱结束之前。名称是会话用来识别标记的依据。
+- 拍号和速度都要覆盖起点。同类标记不能重合。仅最后一段渐变的终点可以恰好落在乐谱结束处。普通变速点和换拍点都须落在曲内。名称是会话用来识别标记的依据。
 - 普通 `tracks` 属性集继续使用已有谱面。也可写成 `tracks = grid: { ... };`，使用 `grid.measure 2` 取得第二小节的 `start`、`span` 和 `beats`。每组的 `at` 相对于小节开头，`span` 是该组时长。工程长度由生成后的各轨决定。
 
 ## 可选实验 · 弱起、短小节与固定换拍点
@@ -40,7 +40,7 @@ meters = {
 
 ## 可选实验 · 渐快和渐慢
 
-在速度标记上加 `ramp`，从该点线性改变 BPM，直到下一速度标记。可使用以下速度表，工程需覆盖 q=11 之后。
+在速度标记上加 `ramp`，从该点线性改变 BPM，直到下一速度标记。可使用以下速度表，乐谱长度至少为 11 个四分音符。
 
 ```nix
 tempos = {
@@ -52,6 +52,46 @@ tempos = {
 ```
 
 `"q"` 让每个四分音符内的 BPM 变化量相同，`"seconds"` 让每秒的变化量相同。两者都按音乐位置指定终点。省略时保持当前速度直到下一标记。若移动或插入标记，渐变会指向重新排序后的下一点。最后一个标记不能声明渐变，否则报告 `missing-ramp-end`。终端调整已有标记的速度或位置会保留其渐变。见[示例、时长对照和精度说明](../experiments/013-curves.md)。
+
+渐变恰好在曲末结束时，跨过曲末的持续音按终点速度计时。MIDI 在该位置写入目标速度。一次提交两个标记可用 Nix 或 JSON 草稿。终端逐条输入时，可先在曲内建立渐变，再把终点移到曲末。另见[手写实验中两种渐变的改谱对照](../experiments/019-time.md)。
+
+## timings
+
+从仓库根目录执行。要检查其他工程，可替换工程路径，省略地址时列出全部事件。
+
+```sh
+cli=experiments/nixscore/workbench.py
+project=experiments/nixscore/examples/handwriting/interval.nix
+python -B "$cli" "$project" timings lead/walk/bridge
+```
+
+`scoreEnd` 是乐谱末端。`rate` 是采样率。每个时刻包含以四分音符计的 `q`、距曲首的 `seconds` 以及从 0 开始的绝对帧 `frame`。非整数 q 用分子和分母保留精度。
+
+| 字段 | 读法 |
+| --- | --- |
+| `location`、`bpm` | 起音所在小节、拍组、组内偏移和瞬时 BPM |
+| `start`、`scoreOff` | 生效起音和按谱面时值推算的结束 |
+| `keyOff`、`releaseAt` | 应用按键比例等演奏规则后的松键和考虑踏板后的释放起点 |
+| `voiceEndFrame` | 单音释放结束的右边界，不计混音效果尾音 |
+
+静音事件用 `muted` 标出，仍显示排定时间。检查会话时，在 `timings` 前加 `--session 会话文件`。长工程可在末尾加 [`--stream`](stream.md)。检查时留意 `issues` 中的冲突。
+
+<a id="output-length"></a>
+### 预估 WAV 长度
+
+`timings --summary` 不合成波形，给出整首的排定时间，不能同时指定单音地址。与 `render` 一样，可选 `--bus` 指定混音图里启用的节点或输入，也可加 `--stream` 使用流式长度限制。
+
+```sh
+cli=experiments/nixscore/workbench.py
+project=experiments/nixscore/examples/handwriting/sound.nix
+python -B "$cli" "$project" timings --summary
+python -B "$cli" "$project" timings --summary --bus @lead
+```
+
+- `tracks` 按轨统计未静音的音符数 `voices`。各轨的 `lastKeyOffFrame`、`lastReleaseFrame`、`voiceEndFrame` 分别取最晚松键、最晚开始释放和最晚结束的帧，可能来自不同音。没有未静音的音时，三个值均为 `null`。`endingNotes` 列出同时到达该轨最晚结束帧的音符地址。
+- `dryFrames` 取谱尾和所有轨道单音结束帧中的最大值。选总线也保留这段全曲时间，便于多个文件对齐。`routed` 表示该轨是否接入当前输出，未接入的轨仍可能决定干声长度。
+- `tailFrames` 取所选输出上游最长路径的延迟或反馈尾音预算。`totalFrames` 等于 `dryFrames` 加 `tailFrames`，`seconds` 为对应的文件时长。未定义混音图时，`bus` 为 `null`，尾音预算为零。
+- 文件可能有尾部静音，实际能听多久取决于信号。摘要无法预判静音、削波和其他合成失败。有编辑冲突时只返回 `issues`，退出码为 1。
 
 ## 终端操作
 
@@ -80,7 +120,7 @@ tempos = {
 | 只保留 6/8 的第一组 | `:meter 6/8 3+3 at bar 3 short 3/2 as brief` |
 | 删除具名标记 | `:tempo drop slow`、`:meter drop turn` |
 
-每条命令单独验证，创建渐变时先提交终点。省略 `ramp` 时沿用已有速度标记的曲线设置，新标记默认保持。拍号命令替换整个定义，嵌套分组用 Nix 或 JSON 草稿输入。省略 `as 名称` 时，优先替换该位置的同类标记，空位置自动命名。省略分组时每个分母单位单独成组，如需两组的 6/8，写 `:meter 6/8 3+3 at bar 2`。
+每条命令单独验证，创建渐变时先提交曲内终点。省略 `ramp` 时沿用已有速度标记的曲线设置，新标记默认保持。拍号命令替换整个定义，嵌套分组用 Nix 或 JSON 草稿输入。省略 `as 名称` 时，优先替换该位置的同类标记，空位置自动命名。省略分组时每个分母单位单独成组，如需两组的 6/8，写 `:meter 6/8 3+3 at bar 2`。
 
 输入命令后检查变化列表。乐谱时长不含释放与混音尾音。音符列表按地址比较音符属性、静音和起止帧，不统计总线效果引起的变化。`a` 听当前版，`b` 听草稿，均从同一段音乐的起点开始。Enter 提交，Esc 放弃。`u`、`r` 可整次撤销、重做。`:w` 将变更与单音手调、力度规则一起另存，保留原 Nix 文件。
 

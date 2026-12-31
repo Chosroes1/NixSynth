@@ -7,7 +7,7 @@ from lab import address, beat, evaluate, unique_fields
 from expression import validate_gain
 from gestures import validate_actions
 from pitch_motion import validate_edit
-from pluck import plan, RATE, STREAM_EVENTS
+from pluck import OfflineDurationError, plan, RATE, STREAM_EVENTS
 from mixgraph import MixGraph
 from tempo_map import TempoMap
 from rules import apply_rules, columns, matches, valid_spec
@@ -349,26 +349,32 @@ class Project:
         # Validate the underlying sound even if a target is awaiting review.
         try:
             self.validate_voices({**after, "issues": []})
-        except ValueError:
+        except ValueError as error:
             if not changes:
                 raise
             # A valid relative edit can become unplayable after the source
             # changes (e.g. transpose +1 inherited 126, now inherits 127).
             # Keep the new base visible so the old edit can be repaired.
+            # A tempo change can push an edited voice past the offline limit
+            # with identical inherited notes. The unedited project passed above.
+            check_duration = isinstance(error, OfflineDurationError)
             evidence = {address(c["edit"]["ref"]): c["basis"]["inherited"] for c in changes}
             for e in after["events"]:
-                if e["edit"] and evidence[address(e["ref"])] != e["inherited"]:
+                if e["edit"] and (check_duration or evidence[address(e["ref"])] != e["inherited"]):
                     try:
                         self.validate_voices(dict(after, issues=[], events=[e]), annotate=False)
                     except ValueError as exc:
                         after["issues"].append(dict(ref=e["ref"], code="unplayable-edit", detail=str(exc)))
                         e.update(edit=None, effective=e["inherited"], muted=False)
             self.validate_voices({**after, "issues": []})
-        errors = {address(issue["ref"]): issue["code"] for issue in after["issues"]}
+        errors = {address(issue["ref"]): issue for issue in after["issues"]}
         reports = {address(e["ref"]): e["gestureReport"] for e in after["events"] if "gestureReport" in e}
         for check in result["checks"]:
             key = address(check["ref"])
-            check["code"] = errors.get(key)
+            issue = errors.get(key, {})
+            check["code"] = issue.get("code")
+            if "detail" in issue:
+                check["detail"] = issue["detail"]
             if key in reports:
                 check["gestureReport"] = reports[key]
         if any("transform" in c for c in changes):

@@ -33,6 +33,15 @@ def parse_args():
     timing.add_argument("--cursor", type=parse_shift, default=parse_shift("0"))
     timing.add_argument("--save", type=Path)
     commands.add_parser("trace").add_argument("target")
+    for name, description in (
+            ("pitches", "Compare score origins, base frequencies and strict MIDI keys"),
+            ("timings", "Inspect event positions, key release and voice tails in beats, seconds and frames")):
+        report = commands.add_parser(name, help=description)
+        report.add_argument("target", nargs="?", help="One event address (default: all events)")
+        report.add_argument("--stream", action="store_true", help="Validate using streaming export limits")
+        if name == "timings":
+            report.add_argument("--summary", action="store_true", help="Plan track ends and full WAV length")
+            report.add_argument("--bus", help="Select a bus or @track for --summary")
     notes = argparse.ArgumentParser(add_help=False)
     time = notes.add_mutually_exclusive_group()
     time.add_argument("--at", type=parse_shift, metavar="Q", help="Exact effective onset in beats")
@@ -165,6 +174,14 @@ def amend(args, event):
     return edit
 
 
+def output_mix(project, bus):
+    if bus is None:
+        return project.mix
+    if project.mix is None:
+        raise ValueError("--bus requires a project with an embedded mix")
+    return project.mix.monitor(bus)
+
+
 def write_mix(study, path, mix=None):
     from tempo_map import clock_for
     clock = clock_for(study)
@@ -263,8 +280,27 @@ def dispatch(args):
         issues = restored["after"]["issues"]
         return dict(saved=str(args.save), issues=issues), int(bool(issues))
     if "batch" in result and command not in (
-            "select", "inspect", "check", "review", "trace", "diff", "cache", "midi", "render", "listen", "compare"):
+            "select", "inspect", "pitches", "timings", "check", "review", "trace", "diff", "cache",
+            "midi", "render", "listen", "compare"):
         raise ValueError("Use unbatch before editing the underlying notes or rules")
+    if command == "timings" and (args.summary or args.bus is not None):
+        from timeline import timing_summary
+        if not args.summary or args.target is not None:
+            raise ValueError("Use timings --summary [--bus NAME] without an event address")
+        mix = output_mix(project, args.bus)
+        if status:
+            return dict(issues=result["issues"]), status
+        return timing_summary(project, result, mix), status
+    if command in ("pitches", "timings"):
+        rows = ([select(events, args.target)] if args.target is not None
+                else sorted(events, key=lambda e: beat(e["effective"]["at"])))
+        if command == "timings":
+            from timeline import note_timings
+            return note_timings(project, result, rows), status
+        from tuning import pitch_report
+        return dict(issues=result["issues"], events=[
+            dict(target=address(e["ref"]), at=e["effective"]["at"], **pitch_report(e)) for e in rows
+        ]), status
     if command in ("select", "batch"):
         filters = dict(at=args.at, chord=args.chord, span=args.span, track=args.track,
                        pattern=args.pattern, occurrence=args.occurrence, identity=args.identity, family=args.family)
@@ -428,11 +464,7 @@ def dispatch(args):
     if command == "diff":
         return [dict(target=address(e["ref"]), changes=changes(e)) for e in events if e["edit"]], 0
     if command == "render":
-        mix = project.mix
-        if args.bus is not None:
-            if mix is None:
-                raise ValueError("--bus requires a project with an embedded mix")
-            mix = mix.monitor(args.bus)
+        mix = output_mix(project, args.bus)
         if streaming:
             from stream_export import export
             return export(result, project.clock, mix, args.output, seconds=args.seconds,

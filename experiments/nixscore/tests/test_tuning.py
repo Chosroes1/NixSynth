@@ -137,3 +137,115 @@ class TuningTests(unittest.TestCase):
         report = write_midi(self.single("hz 440").resolve([]), dest)
         self.assertIn("pitchSource", report["omitted"])
         self.assertEqual([m.note for m in mido.MidiFile(dest) if m.type == "note_on"], [69])
+
+
+class HandwrittenPitchTests(unittest.TestCase):
+    examples = ROOT / "examples/handwriting"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+
+    def test_all_canonical_names_round_trip_to_lib_pitches(self):
+        source = self.out / "names.nix"
+        source.write_text("""{lib}: lib.project {
+          id = "names"; title = "Key names"; bpm = 120;
+          tracks.keys.score = lib.line "keys" (map
+            (name: lib.note name lib.pitches.${name} (lib.time.fraction 1 12))
+            (builtins.attrNames lib.pitches));
+        }""")
+        rows = command(source, "pitches")["events"]
+        self.assertEqual(len(rows), 128)
+        self.assertEqual({row["midiKey"] for row in rows}, set(range(128)))
+        for row in rows:
+            self.assertEqual(row["target"], "keys/keys/" + row["nearestName"])
+            self.assertEqual(row["keyStatus"], "exact")
+            self.assertEqual(row["offsetCents"], 0)
+
+    def test_names_and_one_local_change(self):
+        source = self.examples / "names.nix"
+        original = command(source, "pitches")["events"]
+        self.assertEqual([e["nearestName"] for e in original], "C4 D4 E4 G4 A4 F4 D4 C4".split())
+        out = self.out / "names.mid"
+        command(source, "midi", out)
+        self.assertEqual([m.note for m in mido.MidiFile(out) if m.type == "note_on"],
+                         [60, 62, 64, 67, 69, 65, 62, 60])
+        target = "lead/walk/step-2"
+        session = self.out / "quarter.json"
+        command(source, "pitch", target, "cents=25", "--save", session)
+        args = [source, "--session", session, "pitches"]
+        changed = command(*args)["events"]
+        self.assertEqual([a["target"] for a, b in zip(original, changed, strict=True) if a != b], [target])
+        row, = command(*args, target, "--stream")["events"]
+        self.assertEqual(row, changed[1])
+        self.assertEqual((row["origin"], row["nearestName"], row["midiKey"]), (62, "D4", None))
+        self.assertAlmostEqual(row["offsetCents"], 25)
+
+    def test_frequency_projection_and_motion_are_distinct(self):
+        source = self.out / "edges.nix"
+        source.write_text("""{lib}: lib.project {
+          id = "test"; title = "Projection"; bpm = 120;
+          tracks.main.score = lib.line "edge" [
+            (lib.note "zero" (lib.tuning.cents 36 0) 1)
+            (lib.note "tiny" (lib.tuning.hz 440.00000000000006) 1)
+            (lib.note "curve" { pitch = 69; pitchMotion = lib.tuning.motion {}; } 1)
+            ((lib.note "rest" 60 1) // { velocity = 0; })
+          ];
+        }""")
+        zero, tiny, curve, silent = command(source, "pitches")["events"]
+        self.assertEqual(zero["keyStatus"], "fractional-projection")
+        self.assertEqual((zero["nearestKey"], zero["offsetCents"]), (36, 0))
+        self.assertEqual((tiny["projection"], tiny["keyStatus"]), (69, "nonstandard-frequency"))
+        self.assertGreater(tiny["offsetCents"], 0)
+        self.assertEqual(curve["keyStatus"], "motion")
+        self.assertTrue(all(row["midiKey"] is None for row in (zero, tiny, curve)))
+        self.assertTrue(silent["silent"])
+        self.assertEqual(silent["midiKey"], 60)
+
+    def test_alias_and_transpose_keep_origin_separate_from_current_key(self):
+        source = self.out / "alias.nix"
+        source.write_text("""{lib}: let Gb4 = lib.pitches.Fs4;
+        in lib.project {
+          id = "names"; title = "Alias"; bpm = 120;
+          tracks.keys.score = with lib.pitches; lib.transpose 2 (lib.line "walk" [
+            (lib.note "a" Fs4 1) (lib.note "b" Gb4 1)
+          ]);
+        }""")
+        rows = command(source, "pitches")["events"]
+        self.assertEqual([(r["origin"], r["nearestName"], r["midiKey"]) for r in rows],
+                         [(66, "Gs4", 68), (66, "Gs4", 68)])
+        layer = self.out / "group.json"
+        command(source, "batch", "--at", 1, "--transpose", 1, "--save", layer)
+        rows = command(source, "--session", layer, "pitches")["events"]
+        self.assertEqual([(r["origin"], r["nearestName"]) for r in rows], [(66, "Gs4"), (66, "A4")])
+
+    def test_four_local_tunings_match_wav_and_bend_readback(self):
+        source = self.examples / "colors.nix"
+        events = command(source, "pitches")["events"]
+        self.assertEqual(len(events), 16)
+        self.assertEqual([e["baseHz"] for e in events[::4]], [440] * 4)
+        plain, lifted, pure, custom = events[1::4]
+        self.assertEqual(plain["midiKey"], 73)
+        self.assertAlmostEqual(lifted["baseHz"] / plain["baseHz"], 2 ** (25/1200))
+        self.assertEqual(pure["baseHz"], 550)
+        self.assertAlmostEqual(custom["baseHz"], 440 * 2 ** (350/1200))
+        wav = self.out / "colors.wav"
+        command(source, "render", wav)
+        audio, rate = sf.read(wav)
+        self.assertEqual(rate, RATE)
+        for second, event in enumerate(events):
+            self.assertAlmostEqual(measured_hz(audio, second), event["baseHz"], delta=.01)
+        mid = self.out / "colors.mid"
+        self.assertIn("Unrepresentable pitch", command(source, "midi", mid, status=2))
+        self.assertFalse(mid.exists())
+        report = command(source, "midi", mid, "--bend")["bendApproximation"]
+        wheel, actual = 0, []
+        for msg in mido.MidiFile(mid):
+            if msg.type == "pitchwheel":
+                wheel = msg.pitch
+            elif msg.type == "note_on" and msg.velocity:
+                actual.append(440 * 2 ** ((msg.note - 69 + wheel / 4096) / 12))
+        for hz, row in zip(actual, events, strict=True):
+            error = abs(1200 * np.log2(hz / row["baseHz"]))
+            self.assertLessEqual(error, report["centsPerStep"] / 2 + 1e-9)

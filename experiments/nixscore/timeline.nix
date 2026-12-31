@@ -31,10 +31,14 @@ let
       # Meter-driven arrangements may change length when the grid changes.
       span = if builtins.isFunction length then length grid else length;
       checkBounds = m: if less m.at span then [] else [ (issue "outside-score" m.id) ];
+      count = builtins.length valid;
+      last = builtins.elemAt valid (count - 1);
+      closesRamp = t: count >= 2 && t.id == last.id && !(t ? ramp)
+        && (builtins.elemAt valid (count - 2)) ? ramp && t.at == normalize span;
       # Offer coordinates on the proposed grid even when no clock can be built.
       # A suggestion can still collide or exceed the score. Recheck the whole draft.
       checkTempo = t:
-        if !(t ? code) then checkBounds t
+        if !(t ? code) then (if closesRamp t then [] else checkBounds t)
         else if !(builtins.elem t.code [ "missing-beat" "outside-beat" ])
           then [ (removeAttrs t [ "bpm" ]) ]
         else let
@@ -50,11 +54,10 @@ let
           group = option { inherit bar beat; };
           next = option { bar = bar + 1; };
         }) ];
-      last = builtins.elemAt valid (builtins.length valid - 1);
       badTimes = concatMap checkBounds signatures
         ++ concatMap checkTempo located
         ++ duplicates "duplicate-tempo" (t: t.at) valid
-        ++ (if valid != [] && last ? ramp && builtins.length valid == builtins.length located
+        ++ (if valid != [] && last ? ramp && count == builtins.length located
             then [ (last // { code = "missing-ramp-end"; kind = "tempos"; }) ] else [])
         ++ (if valid == [] || (head valid).at != zero then [ { code = "missing-first-tempo"; } ] else []);
       issues = if malformed != [] then malformed else if planned.issues != [] then planned.issues else

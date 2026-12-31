@@ -41,6 +41,39 @@ class ReviewTests(unittest.TestCase):
         self.old = self.tmp / "old.json"
         self.fixed = self.tmp / "fixed.json"
 
+    def test_tempo_change_can_invalidate_a_saved_duration_without_changing_notes(self):
+        path = self.tmp / "slow.nix"
+        source = """{lib}: lib.project {
+          id = "slow"; title = "Slow"; bpm = 120;
+          tracks.main.score = lib.line "test" [
+            (lib.chord { a = { pitch = 69; touch = lib.touch { hold = 2; }; }; b = 62; } 54)
+          ];
+        }"""
+        path.write_text(source)
+        other = self.tmp / "other.json"
+        command(path, "edit", "main/test/b", "--velocity", ".3", "--save", other)
+        command(path, "--session", other, "gesture", "main/test/a", "gate=58", "--save", self.old)
+        saved = self.old.read_bytes()
+        args = [path, "--session", self.old]
+        command(*args, "check")
+        path.write_text(source.replace("120", "110"))
+        command(path, "check")
+        rows = {row["target"]: row for row in command(*args, "review", status=1)}
+        bad = rows["main/test/a"]
+        self.assertEqual(bad["code"], "unplayable-edit")
+        self.assertIn("60 s", bad["detail"])
+        self.assertIsNone(bad["effective"])
+        self.assertEqual(rows["main/test/b"]["effective"]["velocity"], .3)
+        for op in ("render", "midi"):
+            output = self.tmp / op
+            self.assertTrue(command(*args, op, output, status=1)["issues"])
+            self.assertFalse(output.exists())
+        command(*args, "drop", "main/test/a", "--save", self.fixed)
+        self.assertEqual(command(path, "--session", self.fixed, "check")["changes"], 1)
+        self.assertEqual(self.old.read_bytes(), saved)
+        path.write_text(source)
+        command(*args, "check")
+
     def test_command_round_trip(self):
         command(OLD, "edit", FROM, "--velocity", ".35", "--save", self.old)
         original = self.old.read_bytes()

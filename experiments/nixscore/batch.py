@@ -6,6 +6,7 @@ from expression import exact
 from lab import address, beat
 from selection import describe_member, select_notes
 from tempo_map import rational
+from tuning import frequency, tuned
 
 
 def operation(name, value):
@@ -142,23 +143,35 @@ def transform(action, selected, length):
                 raise ValueError(f'Onset outside score at {address(e["ref"])}: {q}')
         return [dict(at=exact(q)) for q in starts]
 
-    pitches = [n["pitch"] for n in notes]
     if "invert" in action:
-        low, high = min(pitches), max(pitches)
-        if len({beat(n["at"]) for n in notes}) != 1 or not 0 < high - low < 12:
+        # A tuned pitch can project just above or below the same numeric key.
+        # Compare exact sounding anchors, without rounding away microtones.
+        hz = [frequency(n) for n in notes]
+        low, high = min(hz), max(hz)
+        # Check both representations at the octave: even two ordinary keys
+        # exactly 12 apart may evaluate to a frequency ratio just below 2.
+        keys = [n["pitch"] for n in notes]
+        if (len({beat(n["at"]) for n in notes}) != 1
+                or not low < high < 2 * low or max(keys) - min(keys) >= 12):
             raise ValueError("Invert requires simultaneous pitches spanning more than 0 and less than 12 semitones")
         edge, delta = (low, 12) if action["invert"] == "up" else (high, -12)
-        intervals = [delta if p == edge else 0 for p in pitches]
+        intervals = [delta if f == edge else 0 for f in hz]
     else:
         intervals = [action["transpose"]] * len(notes)
     request = []
     for e, n, delta in zip(selected, notes, intervals, strict=True):
-        if not 0 <= n["pitch"] + delta <= 127:
+        # Tuned transposition goes through tuning.resolve, including its
+        # endpoint checks. Adding to the projected key can reject a valid 127.
+        if not tuned(n) and not 0 <= n["pitch"] + delta <= 127:
             raise ValueError(f'Pitch outside 0..127 at {address(e["ref"])}')
         if delta:
             request.append(dict(note=n, semitones=delta))
     values = iter(evaluate("batch.nix", request))
-    return [next(values) if delta else {} for delta in intervals]
+    patches = [next(values) if delta else {} for delta in intervals]
+    for event, patch in zip(selected, patches, strict=True):
+        if patch is None:
+            raise ValueError(f'Pitch outside 0..127 at {address(event["ref"])}')
+    return patches
 
 
 def resolve_batch(project, changes):

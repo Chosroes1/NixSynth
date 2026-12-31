@@ -75,7 +75,8 @@ def tempo_steps(clock, boundaries, stop):
 
     for i, start in enumerate(boundaries):
         end = boundaries[i+1] if i+1 < len(boundaries) else stop
-        if end <= start:
+        # A final ramp endpoint still sets the period at the end-of-track tick.
+        if end < start or (end == start and i != len(boundaries)-1):
             raise ValueError("Expected increasing tempo ticks inside the score")
         if not 1 <= round(clock.periods[i]*1000000) <= 0xffffff:
             raise UnrepresentableMarker("Tempo outside MIDI range")
@@ -112,9 +113,11 @@ def conductor(study, span, stop=None):
         return track, {"tempoMicros": tempo}
 
     timeline = study["timeline"]
-    clock = TempoMap(timeline["speeds"])
-    boundaries = [marker_tick(point) for point in timeline["speeds"]]
-    if boundaries[-1] >= span:
+    speeds = timeline["speeds"]
+    clock = TempoMap(speeds)
+    boundaries = [marker_tick(point) for point in speeds]
+    closes_ramp = len(speeds) >= 2 and "ramp" in speeds[-2]
+    if boundaries[-1] > span or (boundaries[-1] == span and not closes_ramp):
         raise ValueError("Marker outside score")
     timing = tempo_steps(clock, boundaries, span if stop is None else stop)
     changes = [(r["tick"], mido.MetaMessage("set_tempo", tempo=r["micros"]))
@@ -122,6 +125,8 @@ def conductor(study, span, stop=None):
     previous = -1
     for point in timeline["signatures"]:
         tick = marker_tick(point)
+        if tick >= span:
+            raise ValueError("Marker outside score")
         n, d = point["numerator"], point["denominator"]
         if (previous < 0 and tick != 0) or tick <= previous:
             raise ValueError("Expected increasing MIDI meter positions from zero")
@@ -134,8 +139,6 @@ def conductor(study, span, stop=None):
         raise ValueError("Missing initial meter")
     last = 0
     for tick, event in sorted(changes, key=lambda row: row[0]):
-        if not 0 <= tick < span:
-            raise ValueError("Marker outside score")
         track.append(event.copy(time=tick-last))
         last = tick
     track.append(mido.MetaMessage("end_of_track", time=span-last))

@@ -7,7 +7,7 @@ import numpy as np
 
 from pitch_motion import extent, motion, offsets
 from tempo_map import TempoMap
-from tuning import equal_hz, frequency
+from tuning import frequency, offset_cents
 
 STEP = 200 / 8192
 MAX_TICKS = 200000
@@ -19,9 +19,7 @@ def quantize(note, ref, start, end, clock, ppq):
     anchor = 69 + 12 * math.log2(frequency(note) / 440)
     lo, hi = extent(m)
     key = round(anchor + (lo + hi)/200)
-    # Preserve even sub-ulp differences on the projected key axis.
-    standard = equal_hz(key)
-    base = 1200 * math.log1p((frequency(note)-standard)/standard) / math.log(2)
+    base = offset_cents(frequency(note), key)
     if not 0 <= key <= 127 or base+lo < -200 or base+hi > 8191*STEP:
         raise ValueError(f"Pitch curve outside ±2 semitone bend range at {ref}. Use WAV")
     hold = 0.

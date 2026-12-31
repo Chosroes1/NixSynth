@@ -91,6 +91,8 @@ class TimelineUITests(unittest.TestCase):
         s = self.open(SONG.with_name("curves.nix"))
         def screen():
             return "\n".join(draw(s, 132, 30).lines(False))
+        self.assertIn("♩120 fall →q", screen())
+        self.assertIn("♩60 rise →s", screen())
         s.execute("seek 6")
         self.assertIn("90 BPM", screen())
         s.execute("seek 9")
@@ -102,6 +104,7 @@ class TimelineUITests(unittest.TestCase):
         s.execute("tempo 120 at bar 2 ramp seconds as fall")
         self.assertEqual(s.panel.candidate.bpm.ramps[1].axis, "seconds")
         s.action("\r")
+        self.assertIn("♩120 fall →s", screen())
         s.execute("seek 6")
         self.assertIn("94.868 BPM", screen())
         s.action("u")

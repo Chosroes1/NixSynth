@@ -3,7 +3,7 @@ from fractions import Fraction
 from itertools import accumulate
 
 from lab import address, beat
-from pluck import bounds
+from pluck import RATE, bounds, frame, frame_bounds, plan
 from project import Project, TimelineError, validate_layer
 from tempo_map import TempoMap, rational
 
@@ -198,6 +198,59 @@ def preview(project, current, layer, patch, cursor):
 def cursor_timing(clock, cursor):
     bpm = clock.bpm_at(cursor) if isinstance(clock, TempoMap) else clock
     return dict(cursorSeconds=exact(seconds(clock, cursor)), cursorBpm=float(bpm))
+
+
+def time_point(clock, q):
+    return dict(q=exact(q), seconds=float(seconds(clock, q)), frame=frame(q, clock))
+
+
+def timing_summary(project, result, mix):
+    """Predict full WAV boundaries from the same voice plan used by both exporters."""
+    voices, dry = plan(result, project.clock, streaming=project.streaming)
+    groups = {name: [] for name in project.tracks}
+    for voice in voices:
+        if voice is not None:
+            groups[voice.note["track"]].append(voice)
+
+    def track(name, group):
+        end = max((v.end for v in group), default=None)
+        return dict(routed=mix is None or name in mix.tracks, voices=len(group),
+                    lastKeyOffFrame=max((v.off for v in group), default=None),
+                    lastReleaseFrame=max((v.release for v in group), default=None),
+                    voiceEndFrame=end,
+                    endingNotes=sorted(address(v.ref) for v in group if v.end == end))
+
+    # Soloing a bus changes the effect tail, but keeps the whole dry time span.
+    tail = mix.tail if mix else 0
+    return dict(rate=RATE, issues=[], scoreEnd=time_point(project.clock, beat(result["length"])),
+                tracks={name: track(name, group) for name, group in groups.items()},
+                bus=mix.output if mix else None, dryFrames=dry, tailFrames=tail,
+                totalFrames=dry + tail, seconds=(dry + tail) / RATE)
+
+
+def note_timings(project, result, events):
+    """Use the same resolved phrasing and absolute clock as WAV export."""
+    clock = project.clock
+    signatures = markers(project)["signatures"]
+
+    def point(q):
+        return time_point(clock, q)
+
+    def timing(event):
+        note = event["effective"]
+        start = beat(note["at"])
+        score_off = start + beat(note["duration"])
+        playing = event.get("playing")
+        off = rational(playing["keyOff"]) if playing else score_off
+        release = rational(playing["releaseAt"]) if playing else off
+        end = frame_bounds(note, clock, playing)[-1]
+        return dict(target=address(event["ref"]), muted=event["muted"],
+                    location=coordinate(signatures, start), bpm=cursor_timing(clock, start)["cursorBpm"],
+                    start=point(start), scoreOff=point(score_off), keyOff=point(off),
+                    releaseAt=point(release), voiceEndFrame=end)
+
+    return dict(rate=RATE, scoreEnd=point(beat(result["length"])), issues=result["issues"],
+                events=[timing(e) for e in events])
 
 
 def compare_time(project, current, layer, candidate, cursor):

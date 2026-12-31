@@ -1,5 +1,6 @@
 """Listen to the complete key, neighboring legato changes and pedal tail."""
 from pathlib import Path
+import tempfile
 import unittest
 
 import numpy as np
@@ -34,6 +35,35 @@ class ExpressionUI(unittest.TestCase):
         full = render_project(current.result, current.bpm, current.project.mix)
         np.testing.assert_allclose(audio, full[left:right], atol=2**-23, rtol=0)
         return left, right, audio
+
+    def test_short_attack_keeps_the_scope_time_axis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tiny.nix"
+            path.write_text("""{ lib }: lib.project {
+              id = "tiny"; title = "Tiny"; bpm = 120;
+              tracks.main = {
+                instrument = lib.instrument "pluck" { release = 0.01; };
+                score = lib.line "test" [ (lib.note "a" {
+                  pitch = 69; touch = lib.touch { hold = lib.time.fraction 1 400; };
+                } 1) ];
+              };
+            }""")
+            s = Study(project=path, silent=True)
+            self.addCleanup(s.player.close)
+            draw(s, 48, 16)
+            draw(s, 112, 30)
+            end = s.current["playing"]["frames"]["end"]
+            self.assertEqual(end, 496)
+            for signal in s._attacks:
+                self.assertEqual(len(signal), 529)
+                self.assertTrue(signal[:end].any())
+                self.assertFalse(signal[end:].any())
+            for key in "ig4\r":
+                s.action(key)
+            draw(s, 112, 30)
+            base, now = s._attacks
+            self.assertFalse(base[end:].any())
+            self.assertTrue(now[end:].any())
 
     def test_gain_draft_and_undo(self):
         s = self.s

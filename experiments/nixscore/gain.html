@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>NixSynth · 单音增益对听</title>
+<style>
+:root{color-scheme:dark;--ink:#f9f6ed;--muted:#b1bcb9;--edge:#394447;--a:#79dfc0;--b:#ffb786}
+*{box-sizing:border-box}body{background:#101819;color:var(--ink);font:16px/1.55 system-ui,sans-serif;margin:0}
+main{margin:4vh auto;width:min(92%,920px)}header,footer,.row,.player{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header,footer,output,.meters{font:14px/1.5 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+header{color:var(--a);letter-spacing:.1em;padding-bottom:12px;border-bottom:1px solid var(--edge)}
+h1{font-size:clamp(26px,4.2vw,40px);line-height:1.3;margin:24px 0 6px}p{margin:6px 0 16px;color:var(--muted)}
+button,select{font:inherit;cursor:pointer;border:1px solid var(--edge);background:#182426;color:inherit;border-radius:7px;padding:9px 14px}
+select{max-width:100%}button:hover,select:hover{border-color:var(--ink)}button[aria-pressed=true]{background:#253e39;color:var(--a);border-color:var(--a)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid white;outline-offset:3px}
+.methods{display:flex;gap:6px;flex-wrap:wrap;margin:20px 0 8px}.methods button{flex:auto}
+figure{margin:20px 0;padding:18px;border:1px solid var(--edge);background:#141e20;border-radius:12px}
+.meters{display:flex;align-items:center;gap:12px}.meters b{font-size:22px}.a{color:var(--a)}.b{color:var(--b)}
+svg{width:100%;height:78px;display:block;overflow:visible}.scale{display:flex;justify-content:space-between;margin-left:27px;color:var(--muted);font-size:13px}
+output{color:var(--b);font-size:25px}small,footer,#status{color:var(--muted)}.player{justify-content:flex-start}
+#both{background:var(--ink);color:#101819;font-weight:650}.player label{padding:6px 0}input{accent-color:var(--a)}
+#status{margin:10px 0;min-height:26px}footer{border-top:1px solid var(--edge);padding-top:12px}
+</style>
+<main>
+<header><span>◆ NIXSYNTH / 19.9</span><span>FOOTPATH · C4</span></header>
+<h1>松键之前，声音会变吗？</h1>
+<p>同一个 C4，每次只改一项。先对听前 0.4 秒，再取消勾选听完整的音。</p>
+<div class="row"><label for="scenario">比较项目</label><select id="scenario">
+<option value="release">释放时间　0.3 → 0.8 秒</option>
+<option value="gate">按键时间　0.5 → 2 秒</option>
+<option value="damped">快速衰减的音　按键 0.5 → 2 秒</option>
+<option value="pick">拨弦位置　0.24 → 0.06</option>
+<option value="velocity">力度减半　0.7 → 0.35</option>
+</select></div>
+<div class="methods">
+<button id="whole">整音归一化 · 当前</button><button id="fixed">固定增益</button><button id="reference">按音色校准</button>
+</div>
+<p id="method"></p>
+<figure>
+<div class="row"><b>前 0.4 秒的电平变化</b><output id="delta"></output></div>
+<p id="difference"></p>
+<div class="meters a"><b>A</b><svg id="plotA" viewBox="0 0 800 100" preserveAspectRatio="none" role="img" aria-label="A 的峰值包络"></svg></div>
+<div class="meters b"><b>B</b><svg id="plotB" viewBox="0 0 800 100" preserveAspectRatio="none" role="img" aria-label="B 的峰值包络"></svg></div>
+<div class="scale"><span>0 秒</span><span id="end"></span></div>
+<small>每 10 毫秒取峰值，两行共用纵轴。底色为比较窗口，白线为各自的松键时刻。</small>
+</figure>
+<div class="player">
+<button id="both">▶ 先 A 后 B</button><button class="a" id="a">只听 A</button><button class="b" id="b">只听 B</button>
+<button id="stop">停止</button><label><input type="checkbox" id="prefix" checked> 只听前 0.4 秒</label>
+</div>
+<div id="status" role="status">播放前请先调低音量。</div>
+<footer><span>44.1 kHz · 24 bit · 同一输出增益</span><span>Footpath / ChatGPT (Codex)</span></footer>
+</main>
+<script>
+"use strict";
+const data = /*__DATA__*/null;
+const byId = id => document.getElementById(id);
+const descriptions = {
+  whole:"用每个音从起音到释放结束的均方根电平计算增益。按键时间和释放时间都会参与计算。",
+  fixed:"以原始拨弦音色的 C4 定一次增益。之后更换音色、按键时间或释放时间都沿用这个值。",
+  reference:"每种音色用标准 C4 校准一次，按键 0.5 秒，释放 0.3 秒。演奏时沿用该音色的增益。"
+};
+let method="whole", row, ctx, generation=0, playing=[];
+const cache=new Map();
+function stop(){
+  generation++;
+  for(const src of playing) src.stop();
+  playing=[];
+  byId("status").textContent="已停止";
+}
+function display(){
+  if(playing.length || ctx) stop();
+  row=data.cases[byId("scenario").value][method];
+  for(const key of Object.keys(descriptions)) byId(key).setAttribute("aria-pressed",String(key===method));
+  byId("method").textContent=descriptions[method];
+  byId("delta").textContent=(row.prefixDb>0?"+":"")+row.prefixDb.toFixed(2)+" dB";
+  byId("difference").textContent=row.firstChangedFrame>=data.prefixFrames
+    ?"窗口内的 PCM 逐采样相同。":"窗口内的波形有变化。电平差按 B 相对 A 的均方根计算。";
+  const frames=Math.max(row.A.frames,row.B.frames);
+  byId("end").textContent=(frames/data.rate).toFixed(1)+" 秒";
+  for(const side of ["A","B"]){
+    const item=row[side], width=800*data.rate/100/frames;
+    const path=data.peaks[item.sha256].map((v,i)=>"M"+(i*width)+" "+(50-v*240)+"h"+width+"v"+(v*480)+"h-"+width+"Z").join("");
+    byId("plot"+side).innerHTML='<rect width="'+800*data.prefixFrames/frames+'" height="100" fill="#28383b"/>'+
+      '<path d="M0 50H800" stroke="#536365"/><path d="'+path+'" fill="currentColor"/>'+
+      '<path d="M'+800*item.gateFrames/frames+' 5v90" stroke="#fff" stroke-width="1.8"/>';
+  }
+}
+async function bufferFor(item){
+  const id=item.sha256;
+  if(!cache.has(id)){
+    const bytes=Uint8Array.from(atob(data.sounds[id]),c=>c.charCodeAt(0));
+    cache.set(id,ctx.decodeAudioData(bytes.buffer));
+  }
+  return cache.get(id);
+}
+async function play(sides){
+  stop();
+  const token=generation, cut=byId("prefix").checked;
+  try{
+    ctx ||= new AudioContext({sampleRate:data.rate});
+    await ctx.resume();
+    const buffers=await Promise.all(sides.map(s=>bufferFor(row[s])));
+    if(token!==generation) return;
+    let at=ctx.currentTime+.025;
+    byId("status").textContent="正在播放 "+sides[0];
+    buffers.forEach((buffer,i)=>{
+      const src=ctx.createBufferSource(), volume=ctx.createGain();
+      src.buffer=buffer;
+      src.connect(volume); volume.connect(ctx.destination);
+      const length=cut?data.prefixFrames/data.rate:buffer.duration;
+      if(cut){
+        volume.gain.setValueAtTime(1,at+length-.005);
+        volume.gain.linearRampToValueAtTime(0,at+length);
+      }
+      src.onended=()=>{
+        if(token!==generation) return;
+        if(i+1<sides.length) byId("status").textContent="接下来播放 "+sides[i+1];
+        else {playing=[]; byId("status").textContent="播放完毕";}
+      };
+      playing.push(src);src.start(at,0,length);
+      at+=length+.3;
+    });
+  }catch(error){if(token===generation){stop();byId("status").textContent="无法播放　"+error.message;}}
+}
+for(const key of Object.keys(descriptions)) byId(key).onclick=()=>{method=key;display();};
+byId("scenario").onchange=display;
+byId("prefix").onchange=stop;
+byId("both").onclick=()=>play(["A","B"]);
+byId("a").onclick=()=>play(["A"]);
+byId("b").onclick=()=>play(["B"]);
+byId("stop").onclick=stop;
+if(data) display(); else byId("status").textContent="请运行 bench_gain.py 打开生成的 listen.html。";
+</script>
+</html>

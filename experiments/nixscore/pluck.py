@@ -21,6 +21,8 @@ from tempo_map import TempoMap, clock_for
 
 RATE = 44100
 RELEASE = Fraction(3, 10)
+DEFAULT_ATTACK = .00085
+DEFAULT_HARMONICS = 40
 SEED = 712
 
 # Only the opt-in block exporter accepts longer timelines. It still synthesizes
@@ -29,6 +31,10 @@ STREAM_EVENTS = 32768
 STREAM_SECONDS = 1200
 VOICE_SECONDS = 12
 TOTAL_VOICE_SECONDS = 7200
+
+
+class OfflineDurationError(ValueError):
+    """The ordinary render exceeds its duration limit at the current tempo."""
 
 
 def beats(q):
@@ -42,15 +48,20 @@ def frame(at, bpm):
     return round(at * 60 * RATE / bpm)
 
 
+def release_seconds(params):
+    release = params.get("release", float(RELEASE))
+    if type(release) not in (int, float) or not .01 <= release <= 4:
+        raise ValueError("Expected 0.01 to 4 seconds of release")
+    return release
+
+
 def frame_bounds(note, bpm, playing):
     start = beats(note["at"])
     if playing is None and ("touch" in note or "sustainPedal" in note):
         playing, = phrasing([dict(effective=note, muted=False)])
     off = beats(playing["keyOff"]) if playing else start + beats(note["duration"])
     end = beats(playing["releaseAt"]) if playing else off
-    release = note["params"].get("release", float(RELEASE))
-    if type(release) not in (int, float) or not .01 <= release <= 4:
-        raise ValueError("Expected 0.01 to 4 seconds of release")
+    release = release_seconds(note["params"])
     release_at = frame(end, bpm)
     return frame(start, bpm), frame(off, bpm), release_at, release_at + round(release * RATE)
 
@@ -86,11 +97,11 @@ def validate(note, ref, gate):
             raise ValueError(f"Expected 8–256 nonconstant cycle samples in [-1,1] at {ref}")
     if not required <= params.keys() <= allowed:
         raise ValueError(f"Invalid {engine} parameter set at {ref}")
-    harmonics = params.get("harmonics", 40)
+    harmonics = params.get("harmonics", DEFAULT_HARMONICS)
     if type(harmonics) is not int or not 1 <= harmonics <= 80:
         raise ValueError(f"Invalid harmonics at {ref}")
     pick, pan, decay = params["pick"], params["pan"], params["decay"]
-    attack = params.get("attack", 0)
+    attack = params.get("attack", DEFAULT_ATTACK)
     values = [pick, pan, decay, note["pitch"], note["velocity"], attack]
     if not all(type(v) in (float, int) and math.isfinite(v) for v in values):
         raise ValueError(f"Non-numeric pluck parameter at {ref}")
@@ -100,17 +111,29 @@ def validate(note, ref, gate):
         raise ValueError(f"Out of range pluck parameter at {ref}")
     validate_tuning(note, ref)
     validate_range(note, ref)
+    if "handwriting" in note:
+        noise_identity(note, ref)
+
+
+def noise_identity(note, ref):
+    """Only the opt-in handwriting study supplies a separate attack key."""
+    study = note.get("handwriting")
+    if not isinstance(study, dict) or study.get("_type") != "nixscore-handwriting-1":
+        return ref
+    key = study.get("noiseKey")
+    if not isinstance(key, str) or not key:
+        raise ValueError(f"Expected a nonempty attack noise key at {ref}")
+    return dict(path=ref["path"], pattern=ref["pattern"], attack=key)
 
 
 def synthesize(note, ref, gate, size, *, sustain=0, joined=False):
     """Gate ends at key-up. Sustain delays the instrument's release only."""
     validate(note, ref, gate)
     params = note["params"]
-    pick, pan, decay = params["pick"], params["pan"], params["decay"]
-    freq = frequency(note)
-    cycles, peak_hz = oscillator(note, gate, size, RATE)
-    points = note.get("touch", {}).get("gain")
     if note.get("engine") == "graph":
+        pick, pan = params["pick"], params["pan"]
+        freq = frequency(note)
+        cycles, _ = oscillator(note, gate, size, RATE)
         dry, left, right = graph.execute(params, RATE, gate+sustain, size, freq, cycles=cycles)
         stereo = (1-pick) * dry[:, None] + pick * np.column_stack((left, right))
         # Leave gain fixed across A/B. Fade the truncated feedback tail.
@@ -118,10 +141,20 @@ def synthesize(note, ref, gate, size, *, sustain=0, joined=False):
         stereo[-tail:] *= np.linspace(1, 0, tail)[:, None]
         angle = (pan + 1) * np.pi / 4
         stereo = stereo * note["velocity"] * np.array([np.cos(angle), np.sin(angle)])
-        return shape(stereo, points, gate, joined, RATE)
+        return shape(stereo, note.get("touch", {}).get("gain"), gate, joined, RATE)
+    wave, rms = mono_voice(note, ref, gate, size, sustain=sustain, joined=joined)
+    return apply_level(wave, rms, note, gate, joined)
+
+
+def mono_voice(note, ref, gate, size, *, sustain=0, joined=False):
+    """Unscaled, enveloped samples and pedal-up RMS for a validated non-graph voice."""
+    params = note["params"]
+    pick, decay = params["pick"], params["decay"]
+    freq = frequency(note)
+    cycles, peak_hz = oscillator(note, gate, size, RATE)
     t = np.arange(size) / RATE
     # Per-event noise stays unchanged if unrelated voices are added or reordered.
-    identity = json.dumps([SEED, ref], sort_keys=True).encode()
+    identity = json.dumps([SEED, noise_identity(note, ref)], sort_keys=True).encode()
     seed = int.from_bytes(hashlib.sha256(identity).digest()[:8], "big")
     rng = np.random.default_rng(seed)
     noise = rng.standard_normal(size)
@@ -143,7 +176,7 @@ def synthesize(note, ref, gate, size, *, sustain=0, joined=False):
         wave *= np.exp(-t/decay)
     elif engine in ("pluck", "reed"):
         wave = np.zeros_like(t)
-        for n in range(1, params.get("harmonics", 40)+1):
+        for n in range(1, params.get("harmonics", DEFAULT_HARMONICS)+1):
             stretch = 1 + 0.000012 * (n * n - 1)
             partial = peak_hz * n * stretch
             if partial >= RATE / 2:
@@ -171,10 +204,13 @@ def synthesize(note, ref, gate, size, *, sustain=0, joined=False):
         else:
             wave = np.diff(noise, prepend=0) + pick*np.sin(2*np.pi*freq*t if cycles is None else 2*np.pi*cycles)
         wave *= np.exp(-t/decay)
-    attack = params.get("attack", .00085)
+    attack = params.get("attack", DEFAULT_ATTACK)
     if attack:
         wave *= 1 - np.exp(-t / attack)
-    tau = params["release"]/8 if "release" in params else .038
+    # Preserve the historical implicit envelope at 0.3 s, including when
+    # explicitly written. Keep every other release setting unchanged.
+    release = release_seconds(params)
+    tau = .038 if release == float(RELEASE) else release/8
     tail = np.exp(-t[:size - gate - sustain] / tau)
     fade = np.linspace(1, 0, 256)
     # Normalize against the same key with the pedal up. A future pedal
@@ -188,10 +224,16 @@ def synthesize(note, ref, gate, size, *, sustain=0, joined=False):
     rms = np.sqrt(np.mean(reference**2))
     if rms < 1e-12:
         raise ValueError(f"No audible partials at {ref}")
+    return wave, rms
+
+
+def apply_level(wave, rms, note, gate, joined):
+    """Scale a fresh mono buffer in place before pan and performance controls."""
     wave *= 0.14 * note["velocity"] / rms
+    pan = note["params"]["pan"]
     angle = (pan + 1) * np.pi / 4
     stereo = wave[:, None] * np.array([np.cos(angle), np.sin(angle)])
-    return shape(stereo, points, gate, joined, RATE)
+    return shape(stereo, note.get("touch", {}).get("gain"), gate, joined, RATE)
 
 
 @dataclass(frozen=True)
@@ -213,7 +255,7 @@ class Voice:
         pitch = frequency(self.note)
         if motion(self.note):
             pitch = (pitch, json.dumps(motion(self.note), sort_keys=True))
-        return (self.ref, self.note.get("engine", "pluck"),
+        return (noise_identity(self.note, self.ref), self.note.get("engine", "pluck"),
                 pitch, self.note["velocity"], self.note["params"],
                 self.off - self.start, self.end - self.start, self.sustain, self.joined,
                 self.note.get("touch", {}).get("gain"))
@@ -259,7 +301,7 @@ def plan(result, bpm, *, annotate=False, streaming=False):
     if streaming and length > STREAM_SECONDS * RATE:
         raise ValueError(f"Streaming timeline exceeds {STREAM_SECONDS} s")
     if not streaming and length > 60 * RATE:
-        raise ValueError("This offline study is limited to 60 s")
+        raise OfflineDurationError("This offline study is limited to 60 s")
     return voices, length
 
 
